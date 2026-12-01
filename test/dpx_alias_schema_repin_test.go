@@ -36,6 +36,7 @@ func TestDPXAliasToolSchemaChangeAcrossRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{MaxRetryCredentials: 1, Routing: config.RoutingConfig{PromptCachePolicy: "off"}, DPXContentAlias: config.DPXContentAlias{Enabled: true, StoreDirectory: dir, Principal: binding.Principal, SessionID: binding.Session, Version: "v1"}}
+	cfg.ClaudeHeaderDefaults.UserAgent = dpxFixtureHeaderDefaultUA
 	var upstreamBodies [][]byte
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)

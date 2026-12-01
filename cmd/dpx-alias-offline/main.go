@@ -27,6 +27,9 @@ type settings struct {
 	// UpstreamKey defaults to a synthetic API key. A synthetic OAuth-shaped value
 	// ("sk-ant-oat...") exercises CPA's native OAuth CCH signing path offline.
 	UpstreamKey string
+	// ClaudeUserAgent mirrors a unit's claude-header-defaults.user-agent (claude-dpx
+	// cpa_config); empty = the stock baseline.
+	ClaudeUserAgent string
 }
 
 func main() {
@@ -61,6 +64,7 @@ func main() {
 	// routing.prompt-cache-policy must be the literal "off" on an alias daemon (D7); the
 	// harness mirrors the unit config so the wire_capture gate exercises the real predicate.
 	cfg := &config.Config{MaxRetryCredentials: 1, Routing: config.RoutingConfig{PromptCachePolicy: "off"}, DPXContentAlias: config.DPXContentAlias{Enabled: true, StoreDirectory: c.StoreDirectory, Principal: binding.Principal, SessionID: binding.Session, Version: binding.Version}}
+	cfg.ClaudeHeaderDefaults.UserAgent = c.ClaudeUserAgent
 	e := executor.NewClaudeExecutor(cfg)
 	upstreamKey := "offline-synthetic"
 	if c.UpstreamKey != "" {

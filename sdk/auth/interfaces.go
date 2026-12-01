@@ -22,6 +22,7 @@ type LoginOptions struct {
 	CallbackTimeout time.Duration
 	Metadata        map[string]string
 	Prompt          func(prompt string) (string, error)
+	ProxyURL        string
 }
 
 // DefaultCallbackTimeout is the callback/paste wait used when LoginOptions.CallbackTimeout is unset.

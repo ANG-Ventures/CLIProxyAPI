@@ -46,6 +46,7 @@ def main():
     ap.add_argument('--cch-js', type=Path, required=True)
     ap.add_argument('--report', type=Path, required=True)
     ap.add_argument('--prompt', default='Say ok. Hermes sandbox.')
+    ap.add_argument('--claude-ua', default='', help="the unit's claude-header-defaults.user-agent (lab_gate --ua-override)")
     args = ap.parse_args()
     work = Path(tempfile.mkdtemp(prefix='dpx-cch-')).resolve()  # realpath: the CLI keys folder trust on the resolved cwd; /tmp -> /private/tmp under launchd (no TMPDIR) otherwise stalls on the trust dialog
     os.chmod(work, 0o700)
@@ -80,7 +81,7 @@ def main():
     store.mkdir(mode=0o700)
     client_key = secrets.token_hex(16)
     config = work / 'harness.json'
-    config.write_text(json.dumps({'Upstream': 'http://127.0.0.1:%d' % server.server_port, 'ClientKey': client_key, 'StoreDirectory': str(store), 'SessionID': str(uuid.uuid4()), 'Initialize': True, 'UpstreamKey': 'sk-ant-oat01-offline-synthetic'}))
+    config.write_text(json.dumps({'Upstream': 'http://127.0.0.1:%d' % server.server_port, 'ClientKey': client_key, 'StoreDirectory': str(store), 'SessionID': str(uuid.uuid4()), 'Initialize': True, 'ClaudeUserAgent': args.claude_ua, 'UpstreamKey': 'sk-ant-oat01-offline-synthetic'}))
     harness = subprocess.Popen(['/usr/bin/sandbox-exec', '-p', SANDBOX, str(args.harness), '--config', str(config)], stdout=subprocess.PIPE, stderr=open(work / 'harness.log', 'w'), text=True)
     address = harness.stdout.readline().strip()
     home = work / 'home'

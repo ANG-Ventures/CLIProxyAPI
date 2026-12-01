@@ -20,6 +20,13 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+// dpxFixtureHeaderDefaultUA is the claude-header-defaults.user-agent an alias daemon carries.
+// A DPX unit sets it to the CLI the fleet runs (claude-dpx studio/dpx_unit.py cpa_config,
+// ruling t_13afa47f-cli-baseline) because the stock baseline (2.1.321 since v8.1.8) is ahead of
+// the fleet CLI, and plausibleClaudeCLIVersion treats that baseline as a patch floor. These
+// fixtures send 2.1.283/2.1.284, so the fixture floor is the oldest of them.
+const dpxFixtureHeaderDefaultUA = "claude-cli/2.1.283 (external, cli)"
+
 func TestDPXAliasExecutorHTTP(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
@@ -30,6 +37,7 @@ func TestDPXAliasExecutorHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{MaxRetryCredentials: 1, Routing: config.RoutingConfig{PromptCachePolicy: "off"}, DPXContentAlias: config.DPXContentAlias{Enabled: true, StoreDirectory: dir, Principal: binding.Principal, SessionID: binding.Session, Version: "v1"}}
+	cfg.ClaudeHeaderDefaults.UserAgent = dpxFixtureHeaderDefaultUA
 	calls := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++

@@ -21,7 +21,7 @@
       "application/json"
     ],
     "User-Agent": [
-      "claude-cli/2.1.283 (external, sdk-cli)"
+      "claude-cli/2.1.321 (external, sdk-cli)"
     ],
     "X-App": [
       "cli"

@@ -25,6 +25,7 @@ func DoAntigravityLogin(cfg *config.Config, options *LoginOptions) {
 		NoBrowser:       options.NoBrowser,
 		CallbackPort:    options.CallbackPort,
 		CallbackTimeout: options.CallbackTimeout,
+		ProxyURL:        options.ProxyURL,
 		Metadata:        map[string]string{},
 		Prompt:          promptFn,
 	}

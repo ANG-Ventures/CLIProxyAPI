@@ -169,7 +169,7 @@ func TestDPXDaemonShapeAuthDirGrowsOnReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfgPath := filepath.Join(dir, "cpa.yaml")
-	yamlDoc := "port: 18799\nhost: \"127.0.0.1\"\nauth-dir: \"" + authDir + "\"\nrequest-retry: 0\nmax-retry-credentials: 1\ndebug: false\nrequest-log: false\nrouting:\n  prompt-cache-policy: off\ndpx-content-alias:\n  enabled: true\n  store-directory: \"" + store + "\"\n  principal: \"" + binding.Principal + "\"\n  session-id: \"" + binding.Session + "\"\n  version: v1\n"
+	yamlDoc := "port: 18799\nhost: \"127.0.0.1\"\nauth-dir: \"" + authDir + "\"\nrequest-retry: 0\nmax-retry-credentials: 1\ndebug: false\nrequest-log: false\nclaude-header-defaults:\n  user-agent: \"" + dpxFixtureHeaderDefaultUA + "\"\nrouting:\n  prompt-cache-policy: off\ndpx-content-alias:\n  enabled: true\n  store-directory: \"" + store + "\"\n  principal: \"" + binding.Principal + "\"\n  session-id: \"" + binding.Session + "\"\n  version: v1\n"
 	if err := os.WriteFile(cfgPath, []byte(yamlDoc), 0o600); err != nil {
 		t.Fatal(err)
 	}
