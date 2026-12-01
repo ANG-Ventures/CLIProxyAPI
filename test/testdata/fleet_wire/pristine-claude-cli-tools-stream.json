@@ -30,7 +30,7 @@
       "application/json"
     ],
     "User-Agent": [
-      "claude-cli/2.1.283 (external, cli)"
+      "claude-cli/2.1.321 (external, cli)"
     ],
     "X-App": [
       "cli"
@@ -48,7 +48,7 @@
       "\u003cruntime-os\u003e"
     ],
     "X-Stainless-Package-Version": [
-      "0.112.1"
+      "0.128.0"
     ],
     "X-Stainless-Retry-Count": [
       "0"
@@ -57,7 +57,7 @@
       "node"
     ],
     "X-Stainless-Runtime-Version": [
-      "v26.3.0"
+      "v26.12.1"
     ],
     "X-Stainless-Timeout": [
       "600"

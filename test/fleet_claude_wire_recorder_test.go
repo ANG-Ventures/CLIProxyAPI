@@ -60,10 +60,12 @@ func fleetClaudeWireArms() []fleetClaudeWireArm {
 		name string
 		h    http.Header
 	}
+	// The Claude Code shapes carry the stock baseline UA (defaultClaudeFingerprintUserAgent,
+	// 2.1.321 since v8.1.8) so the alias-off arms take the native path; move them with it.
 	shapes := []headerShape{
-		{"cli", http.Header{"User-Agent": {"claude-cli/2.1.283 (external, cli)"}, "X-App": {"cli"}, "Anthropic-Beta": {"claude-code-20250219,oauth-2025-04-20"}, "X-Stainless-Package-Version": {"0.52.0"}, "X-Stainless-Lang": {"js"}, "X-Stainless-Runtime": {"node"}}},
-		{"sdk-ts", http.Header{"User-Agent": {"claude-cli/2.1.283 (external, sdk-ts)"}, "X-App": {"cli"}, "Anthropic-Beta": {"claude-code-20250219"}}},
-		{"sdk-cli", http.Header{"User-Agent": {"claude-cli/2.1.283 (external, sdk-cli)"}, "X-App": {"cli"}}},
+		{"cli", http.Header{"User-Agent": {"claude-cli/2.1.321 (external, cli)"}, "X-App": {"cli"}, "Anthropic-Beta": {"claude-code-20250219,oauth-2025-04-20"}, "X-Stainless-Package-Version": {"0.52.0"}, "X-Stainless-Lang": {"js"}, "X-Stainless-Runtime": {"node"}}},
+		{"sdk-ts", http.Header{"User-Agent": {"claude-cli/2.1.321 (external, sdk-ts)"}, "X-App": {"cli"}, "Anthropic-Beta": {"claude-code-20250219"}}},
+		{"sdk-cli", http.Header{"User-Agent": {"claude-cli/2.1.321 (external, sdk-cli)"}, "X-App": {"cli"}}},
 		{"anthropic-sdk", http.Header{"User-Agent": {"anthropic-sdk-python/0.49.0"}, "X-Stainless-Lang": {"python"}, "Anthropic-Version": {"2023-06-01"}}},
 		{"bare", http.Header{"User-Agent": {"curl/8.7.1"}}},
 	}

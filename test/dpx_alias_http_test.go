@@ -20,7 +20,6 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-
 // dpxFixtureHeaderDefaultUA is the claude-header-defaults.user-agent an alias daemon carries.
 // A DPX unit sets it to the CLI the fleet runs (claude-dpx studio/dpx_unit.py cpa_config,
 // ruling t_13afa47f-cli-baseline) because the stock baseline (2.1.321 since v8.1.8) is ahead of

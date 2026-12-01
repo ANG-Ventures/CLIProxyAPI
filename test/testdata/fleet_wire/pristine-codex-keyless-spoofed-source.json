@@ -6,7 +6,7 @@
       "text/event-stream"
     ],
     "Accept-Encoding": [
-      "gzip"
+      "gzip, deflate, br, zstd"
     ],
     "Authorization": [
       "Bearer fleet-wire-upstream-key"
