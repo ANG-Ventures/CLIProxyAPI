@@ -2,17 +2,17 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/MoeForge/moego/json"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	cliproxysession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
@@ -2042,45 +2042,41 @@ func TestSessionAffinitySelector_CrossProviderIsolation(t *testing.T) {
 func TestSessionCache_GetAndRefresh(t *testing.T) {
 	t.Parallel()
 
-	// Fake clock: the TTL arithmetic is asserted exactly, independent of
-	// scheduler latency (wall-clock sleeps flaked on loaded CI runners).
-	var nowNanos atomic.Int64
-	base := time.Unix(1_700_000_000, 0)
-	clock := func() time.Time { return base.Add(time.Duration(nowNanos.Load())) }
-	advance := func(d time.Duration) { nowNanos.Add(int64(d)) }
+	// Keep the cache cleanup loop and all TTL checks on the same virtual clock.
+	// Scheduler delays must not consume the 40ms margin between accesses.
+	synctest.Test(t, func(t *testing.T) {
+		cache := NewSessionCache(100 * time.Millisecond)
+		defer cache.Stop()
 
-	cache := newSessionCacheWithClock(100*time.Millisecond, defaultMaxSessionEntries, clock)
-	defer cache.Stop()
+		cache.Set("session1", "auth1")
 
-	cache.Set("session1", "auth1")
+		// Verify initial value
+		got, ok := cache.GetAndRefresh("session1")
+		if !ok || got != "auth1" {
+			t.Fatalf("GetAndRefresh() = %q, %v, want auth1, true", got, ok)
+		}
 
-	// Verify initial value
-	got, ok := cache.GetAndRefresh("session1")
-	if !ok || got != "auth1" {
-		t.Fatalf("GetAndRefresh() = %q, %v, want auth1, true", got, ok)
-	}
+		// Advance virtual time within the TTL and refresh the binding.
+		time.Sleep(60 * time.Millisecond)
+		got, ok = cache.GetAndRefresh("session1")
+		if !ok || got != "auth1" {
+			t.Fatalf("GetAndRefresh() after 60ms = %q, %v, want auth1, true", got, ok)
+		}
 
-	// Advance past half TTL and access again (should refresh)
-	advance(60 * time.Millisecond)
-	got, ok = cache.GetAndRefresh("session1")
-	if !ok || got != "auth1" {
-		t.Fatalf("GetAndRefresh() after 60ms = %q, %v, want auth1, true", got, ok)
-	}
+		// Advance past the original deadline, but stay within the refreshed TTL.
+		time.Sleep(60 * time.Millisecond)
+		got, ok = cache.GetAndRefresh("session1")
+		if !ok || got != "auth1" {
+			t.Fatalf("GetAndRefresh() after refresh = %q, %v, want auth1, true (TTL should have been refreshed)", got, ok)
+		}
 
-	// Advance another 60ms (120ms from Set, past the original 100ms TTL).
-	// Entry should still be valid because TTL was refreshed at 60ms.
-	advance(60 * time.Millisecond)
-	got, ok = cache.GetAndRefresh("session1")
-	if !ok || got != "auth1" {
-		t.Fatalf("GetAndRefresh() after refresh = %q, %v, want auth1, true (TTL should have been refreshed)", got, ok)
-	}
-
-	// Now advance a full TTL without access
-	advance(110 * time.Millisecond)
-	got, ok = cache.GetAndRefresh("session1")
-	if ok {
-		t.Fatalf("GetAndRefresh() after expiry = %q, %v, want '', false", got, ok)
-	}
+		// Let the refreshed TTL expire without further access.
+		time.Sleep(110 * time.Millisecond)
+		got, ok = cache.GetAndRefresh("session1")
+		if ok {
+			t.Fatalf("GetAndRefresh() after expiry = %q, %v, want '', false", got, ok)
+		}
+	})
 }
 
 func TestSessionAffinitySelector_RoundRobinDistribution(t *testing.T) {

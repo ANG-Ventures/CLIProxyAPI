@@ -3,7 +3,6 @@ package executor
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"runtime"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/google/uuid"
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
@@ -51,6 +51,17 @@ func (p *xaiPreparedRequest) ensureDoc() *ojson.Doc {
 		p.doc = ojson.NewDoc(p.body)
 	}
 	return p.doc
+}
+
+// normalizeXAIWebsocketRequestDoc prepares business fields before payload rules.
+func normalizeXAIWebsocketRequestDoc(doc *ojson.Doc) {
+	_ = doc.Delete("stream")
+	_ = doc.Delete("stream_options")
+	_ = doc.Delete("background")
+	_ = doc.Set("store", true)
+	if strings.TrimSpace(doc.Get("previous_response_id").String()) != "" {
+		_ = doc.Delete("instructions")
+	}
 }
 
 type xaiNamespaceToolRef struct {
@@ -113,6 +124,9 @@ func (e *XAIExecutor) prepareResponsesRequestToDoc(ctx context.Context, req clip
 	origDoc := ojson.NewDoc(originalTranslated)
 	helps.SetStringIfDifferentDoc(origDoc, "model", baseModel)
 	preserveXAIResponsesOutputControlsDoc(origDoc, originalPayload, from)
+	if to == sdktranslator.FormatCodex && sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) {
+		helps.StripResponsesIncludeValuesDoc(origDoc, "output.encrypted_content", "web_search_call.results")
+	}
 	originalTranslated = origDoc.Bytes()
 
 	body, updatesChanged, err := helps.TranslateRequestWithAPIKeyModelCompatibilityAndUpdateIntentForExecutor(ctx, opts.Headers, e.cfg, e.Identifier(), from, to, targetModel, bytes.Clone(req.Payload), stream, helps.APIKeyModelIsCompat(req))
@@ -122,6 +136,9 @@ func (e *XAIExecutor) prepareResponsesRequestToDoc(ctx context.Context, req clip
 	doc := ojson.NewDoc(body)
 	helps.SetStringIfDifferentDoc(doc, "model", baseModel)
 	preserveXAIResponsesOutputControlsDoc(doc, req.Payload, from)
+	if to == sdktranslator.FormatCodex && sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) {
+		helps.StripResponsesIncludeValuesDoc(doc, "output.encrypted_content", "web_search_call.results")
+	}
 
 	if err = helps.ApplyRequestThinkingDoc(doc, req, opts, from.String(), e.Identifier(), e.Identifier(), updatesChanged); err != nil {
 		return nil, err
