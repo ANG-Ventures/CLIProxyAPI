@@ -129,7 +129,7 @@ func (s *Session) lock() (*heldLock, error) {
 	}
 	f := os.NewFile(uintptr(fd), "lock")
 	waitStart := time.Now()
-	err = syscall.Flock(fd, syscall.LOCK_EX)
+	err = flockExclusive(fd)
 	s.mu.Lock()
 	s.lockWait += time.Since(waitStart)
 	s.mu.Unlock()
@@ -157,7 +157,7 @@ func unlock(h *heldLock) {
 	if hook := lockHeldHook; hook != nil {
 		hook(time.Since(h.at))
 	}
-	syscall.Flock(int(h.f.Fd()), syscall.LOCK_UN)
+	flockRelease(int(h.f.Fd()))
 	h.f.Close()
 }
 func (s *Session) load() (state, error) {
