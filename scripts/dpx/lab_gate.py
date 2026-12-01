@@ -36,6 +36,14 @@ form instead and says so in summary.json (`mode: hermetic-no-cli`):
                    is plausible to the stock detector (DPX_COUPLING_WINDOW_EXTRA)
 The genuine-CLI forms stay the fleet-host run (update lane, Phase 5).
 
+UA override (ruling t_13afa47f-cli-baseline): when CPA's stock baseline UA is ahead of the
+fleet CLI, the DPX units carry claude-header-defaults.user-agent = the fleet CLI's UA
+(claude-dpx studio/dpx_unit.py cpa_config), which also moves the detector's patch floor. The
+gate runs the units' shape: --ua-override, defaulting to the one line in
+scripts/dpx/claude-ua-override.txt when that file exists. The CLI arms then detect, sign and
+capture against it, and cli_window passes on plausible_with_override. summary.json records the
+value. Delete the file (and the units' line) once the fleet CLI is >= the stock baseline.
+
 Writes <out>/summary.json and exits 0 green / 1 red / 2 usage.
 """
 import argparse
@@ -75,6 +83,8 @@ def main():
     ap.add_argument('--cch-js', type=Path, default=Path.home() / 'Projects/claude-apx/src/cch.js')
     ap.add_argument('--skip-wire', action='store_true', help='skip the TUI wire capture (a CLI host without a TTY)')
     ap.add_argument('--no-cli', action='store_true', help='no CLI binary on this host: run the hermetic forms of the CLI arms (CI)')
+    ap.add_argument('--ua-override', default=None,
+                    help="the units' claude-header-defaults.user-agent (default: scripts/dpx/claude-ua-override.txt if present; '' = stock)")
     args = ap.parse_args()
     src = args.source.resolve()
     out = args.out.resolve()
@@ -82,6 +92,11 @@ def main():
     os.chmod(out, 0o700)
     gates = {}
     env = dict(os.environ, CGO_ENABLED='0')
+    ua_override = args.ua_override
+    if ua_override is None:
+        f = src / 'scripts/dpx/claude-ua-override.txt'
+        ua_override = f.read_text().strip() if f.exists() else ''
+    ua_override = ua_override.strip()
 
     # build
     b1 = run(['go', 'build', '-o', str(out / 'dpx-server'), './cmd/server'], cwd=src, env=env)
@@ -125,7 +140,8 @@ def main():
     else:
         rep = out / 'wire-capture.json'
         rc, tail, secs = run([sys.executable, str(HERE / 'cch_capture.py'), '--harness', str(out / 'dpx-alias-offline'),
-                              '--claude', str(cli), '--cch-js', str(args.cch_js), '--report', str(rep)], timeout=300)
+                              '--claude', str(cli), '--cch-js', str(args.cch_js), '--report', str(rep),
+                              '--claude-ua', ua_override], timeout=300)
         rows = json.loads(rep.read_text())['requests'] if rep.exists() else []
         want_ua = 'claude-cli/%s (external, cli)' % args.cli_version
         main_rows = [r for r in rows if r.get('billing_block')]
@@ -145,6 +161,8 @@ def main():
         rc1, tail1, _ = run([sys.executable, str(HERE / 'cli_sign_capture.py'), '--cli', str(cli), '--out', str(caps)], timeout=300)
     probe = out / 'coupling-probe.json'
     penv = dict(env, DPX_COUPLING_REPORT=str(probe), DPX_COUPLING_MODELS=args.models, DPX_COUPLING_WINDOW_EXTRA=args.cli_version)
+    if ua_override:
+        penv['DPX_COUPLING_UA_OVERRIDE'] = ua_override
     if have_cli and caps.exists():
         penv['DPX_COUPLING_CAPTURES'] = str(caps)
     rc2, tail2, _ = run(['go', 'test', './internal/runtime/executor', '-run', 'TestDPXCouplingProbe', '-count=1'], cwd=src, env=penv)
@@ -152,10 +170,12 @@ def main():
     rows = rep.get('captures') or []
     signed = [r for r in rows if r.get('cli_cch')]
     if args.no_cli:
-        window = {r['version']: r.get('plausible_stock') for r in rep.get('version_window') or []}
+        key = 'plausible_with_override' if ua_override else 'plausible_stock'
+        window = {r['version']: r.get(key) for r in rep.get('version_window') or []}
         gates['cli_window'] = {'pass': rc2 == 0 and bool(window.get(args.cli_version)) and not window.get('3.0.0', True),
                                'mode': 'hermetic-no-cli', 'cpa_baseline_ua': rep.get('baseline_user_agent'),
-                               'rows': [{'cli_version': args.cli_version, 'plausible_stock': window.get(args.cli_version)}],
+                               'ua_override': ua_override or None,
+                               'rows': [{'cli_version': args.cli_version, key: window.get(args.cli_version)}],
                                'tail': tail2 if rc2 else ''}
     elif not have_cli:
         gates['signer_equiv'] = dict(missing)
@@ -165,7 +185,7 @@ def main():
                                  'rows': [{k: r.get(k) for k in ('cli_version', 'cli_cch', 'cpa_cch', 'signer_equal')} for r in signed],
                                  'tail': (tail1 if rc1 else '') + (tail2 if rc2 else '')}
         gates['cli_window'] = {'pass': bool(rows) and all(r.get('detector_confirmed') for r in rows),
-                               'cpa_baseline_ua': rep.get('baseline_user_agent'),
+                               'cpa_baseline_ua': rep.get('baseline_user_agent'), 'ua_override': ua_override or None,
                                'rows': [{k: r.get(k) for k in ('cli_version', 'detector_confirmed', 'ua_preserved')} for r in rows]}
     if args.models:
         cat = rep.get('model_catalog') or {}
@@ -174,7 +194,8 @@ def main():
                                   'tail': tail2 if rc2 else ''}
 
     sha = run(['git', 'rev-parse', 'HEAD'], cwd=src)[1].strip()
-    summary = {'source': str(src), 'sha': sha, 'cli_version': args.cli_version, 'cli_present': have_cli, 'gates': gates,
+    summary = {'source': str(src), 'sha': sha, 'cli_version': args.cli_version, 'cli_present': have_cli,
+               'ua_override': ua_override or None, 'gates': gates,
                'failed': sorted(k for k, v in gates.items() if not v['pass'])}
     summary['green'] = not summary['failed']
     (out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')

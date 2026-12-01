@@ -15,7 +15,8 @@ package executor
 // Driven by env; skips when DPX_COUPLING_REPORT is unset, so ordinary CI is unaffected.
 //   DPX_COUPLING_CAPTURES  JSON list from cli_sign_capture.py (optional)
 //   DPX_COUPLING_MODELS    comma-separated model ids (optional)
-//   DPX_COUPLING_UA_OVERRIDE  e.g. "claude-cli/2.2.0 (external, cli)" (optional)
+//   DPX_COUPLING_UA_OVERRIDE  e.g. "claude-cli/2.2.0 (external, cli)" (optional; the
+//                          capture rows' detector and header path then use it, as a unit would)
 //   DPX_COUPLING_REPORT    output JSON path (required)
 
 import (
@@ -69,6 +70,13 @@ func TestDPXCouplingProbe(t *testing.T) {
 	overrideCfg.ClaudeHeaderDefaults.UserAgent = override
 	report["baseline_user_agent"] = dpxProbeBaselineUA(stock)
 	report["baseline_cc_version"] = helps.DefaultClaudeVersion(stock)
+	// A unit carrying the override (claude-dpx cpa_config) detects against it, so the
+	// genuine-capture rows below do too; without one the unit runs on the stock baseline.
+	effective := stock
+	if override != "" {
+		effective = overrideCfg
+		report["effective_user_agent"] = dpxProbeBaselineUA(effective)
+	}
 
 	if path := os.Getenv("DPX_COUPLING_CAPTURES"); path != "" {
 		raw, err := os.ReadFile(path)
@@ -97,11 +105,11 @@ func TestDPXCouplingProbe(t *testing.T) {
 				}
 			}
 			hdr := dpxProbeHeaders(c.Headers)
-			det := helps.DetectClaudeCodeRequest(hdr, body, false, stock)
+			det := helps.DetectClaudeCodeRequest(hdr, body, false, effective)
 			row["detector_confirmed"] = det.Confirmed
 			row["detector_ua_plausible"] = det.UserAgent
 			row["entrypoint"] = det.Entrypoint
-			ua, pkg := dpxProbeHeaderPath(hdr, stock)
+			ua, pkg := dpxProbeHeaderPath(hdr, effective)
 			row["client_user_agent"] = hdr.Get("User-Agent")
 			row["client_package_version"] = hdr.Get("X-Stainless-Package-Version")
 			row["upstream_user_agent"] = ua

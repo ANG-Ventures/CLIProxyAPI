@@ -51,6 +51,7 @@ func dpxAliasDeterminismGolden(t *testing.T, version string) {
 		Enabled: true, StoreDirectory: dir, Principal: binding.Principal, SessionID: binding.Session, Version: version,
 		WirelogSpool: spool, WirelogLane: "dtlx", WirelogSub: "25",
 	}}
+	cfg.ClaudeHeaderDefaults.UserAgent = dpxFixtureHeaderDefaultUA
 	var seen []string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)

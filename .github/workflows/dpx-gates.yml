@@ -45,8 +45,10 @@ jobs:
           cache: true
       - name: lab_gate (6 arms, hermetic)
         env:
-          # The fleet CLI pin and the Claude model ids DPX units route (model_catalog arm).
-          DPX_CLI_PIN: '2.1.283'
+          # The fleet CLI pin (config/claude-fingerprint-pin.json cc_version) and the Claude model
+          # ids DPX units route (model_catalog arm). lab_gate reads the units' UA override from
+          # scripts/dpx/claude-ua-override.txt (ruling t_13afa47f-cli-baseline).
+          DPX_CLI_PIN: '2.1.290'
           DPX_MODELS: 'claude-haiku-4-5-20251001,claude-sonnet-4-6,claude-opus-5-5'
         run: |
           python3 scripts/dpx/lab_gate.py --source . --out "$RUNNER_TEMP/dpx-gates" \
