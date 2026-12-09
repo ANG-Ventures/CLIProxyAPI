@@ -153,7 +153,7 @@ func TestAntigravityManagerFailoverMultiTurnABBandABA(t *testing.T) {
 
 		// Turn 2: put Account A in cooldown so the selector routes Turn 2 to Account B.
 		// Account B must NOT see sigA and records sigB from its response.
-		_ = failA
+		_ = &failA // fleet: address, not a copy (go vet copylocks; lab_gate vets this package)
 		cooldownAuthA, okGet := mgr.GetByID(authA.ID)
 		if !okGet || cooldownAuthA == nil {
 			t.Fatal("authA missing from manager")
