@@ -200,7 +200,7 @@ func (m *Manager) transientRetryWait(ctx context.Context, opts cliproxyexecutor.
 		if pinnedAuthID != "" && auth.ID != pinnedAuthID {
 			continue
 		}
-		if !eligibility.allows(auth) {
+		if !eligibility.allows(auth, model) {
 			continue
 		}
 		if _, ok := providerSet[executorKeyFromAuth(auth)]; !ok {

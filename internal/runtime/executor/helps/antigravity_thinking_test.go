@@ -4,6 +4,10 @@ import (
 	"testing"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
 func TestCapAntigravityMaxOutputTokensDoc_ClaudeMinBudget(t *testing.T) {
@@ -165,4 +169,182 @@ func TestCapAntigravityMaxOutputTokensDoc_ClaudeMinBudget(t *testing.T) {
 			}
 		})
 	})
+}
+
+func TestSelectAntigravityRequestModel_CountTokensReroutesDeprecatedWithoutThinkingLevel(t *testing.T) {
+	auth := &cliproxyauth.Auth{
+		ID:       "ag-count-tokens-dep-select",
+		Provider: "antigravity",
+		Metadata: map[string]any{
+			"access_token": "token-count-dep",
+			"project_id":   "project-count-dep",
+		},
+	}
+	stored := cliproxyauth.StoreAntigravityModelCatalogWithDeprecations(
+		t.Context(),
+		auth,
+		map[string]string{"gemini-4-hydrogen-high": "MODEL_PLACEHOLDER_M650"},
+		nil,
+		nil,
+		map[string]string{"gemini-3.8-flash": "gemini-4-hydrogen-high"},
+		map[string]string{"gemini-3.8-flash": "MODEL_PLACEHOLDER_M650"},
+	)
+	if !stored {
+		t.Fatal("StoreAntigravityModelCatalogWithDeprecations() = false")
+	}
+
+	got := SelectAntigravityRequestModel(t.Context(), nil, auth, "gemini-3.8-flash", "gemini-3.8-flash", "openai", []byte(`{"model":"gemini-3.8-flash","messages":[{"role":"user","content":"hi"}]}`), true)
+	if got.Level != "" {
+		t.Fatalf("Level = %q, want empty", got.Level)
+	}
+	if got.ID != "gemini-4-hydrogen-high" || got.Enum != "MODEL_PLACEHOLDER_M650" {
+		t.Fatalf("SelectAntigravityRequestModel(countTokens=true) = %+v, want ID=gemini-4-hydrogen-high Enum=MODEL_PLACEHOLDER_M650", got.AntigravityModelSelection)
+	}
+}
+
+func TestApplyAntigravityRequestThinkingDoc_PreservesThinkingConfigFlags(t *testing.T) {
+	tests := []struct {
+		name            string
+		sourceFormat    sdktranslator.Format
+		reqPayload      string
+		docPayload      string
+		model           AntigravityRequestModel
+		wantLevel       string
+		wantInclude     *bool
+		wantRawThoughts bool
+		wantEnable      bool
+	}{
+		{
+			name:         "snake_case_thinking_config_true_flags",
+			sourceFormat: sdktranslator.FormatAntigravity,
+			reqPayload:   `{"request":{"generationConfig":{"thinking_config":{"thinking_level":"HIGH","include_thoughts":true,"include_raw_thoughts":true,"enable_thinking":true}}}}`,
+			docPayload:   `{"request":{"generationConfig":{"thinking_config":{"thinking_level":"HIGH","include_thoughts":true,"include_raw_thoughts":true,"enable_thinking":true}}}}`,
+			model: AntigravityRequestModel{
+				AntigravityModelSelection: cliproxyauth.AntigravityModelSelection{
+					ID:              "gemini-4-carbon-high",
+					MaxOutputTokens: 65536,
+				},
+				Level: thinking.LevelHigh,
+			},
+			wantLevel:       "HIGH",
+			wantInclude:     boolPtr(true),
+			wantRawThoughts: true,
+			wantEnable:      true,
+		},
+		{
+			name:         "snake_case_thinking_config_explicit_false_flags",
+			sourceFormat: sdktranslator.FormatAntigravity,
+			reqPayload:   `{"request":{"generationConfig":{"thinking_config":{"thinking_level":"HIGH","include_thoughts":false,"include_raw_thoughts":false,"enable_thinking":false}}}}`,
+			docPayload:   `{"request":{"generationConfig":{"thinking_config":{"thinking_level":"HIGH","include_thoughts":false,"include_raw_thoughts":false,"enable_thinking":false}}}}`,
+			model: AntigravityRequestModel{
+				AntigravityModelSelection: cliproxyauth.AntigravityModelSelection{
+					ID:              "gemini-4-carbon-high",
+					MaxOutputTokens: 65536,
+				},
+				Level: thinking.LevelHigh,
+			},
+			wantLevel:       "HIGH",
+			wantInclude:     boolPtr(false),
+			wantRawThoughts: false,
+			wantEnable:      false,
+		},
+		{
+			name:         "snake_case_thinking_config_camel_inner_flags_without_include_thoughts",
+			sourceFormat: sdktranslator.FormatAntigravity,
+			reqPayload:   `{"request":{"generationConfig":{"thinking_config":{"thinkingLevel":"HIGH","includeRawThoughts":true,"enableThinking":true}}}}`,
+			docPayload:   `{"request":{"generationConfig":{"thinking_config":{"thinkingLevel":"HIGH","includeRawThoughts":true,"enableThinking":true}}}}`,
+			model: AntigravityRequestModel{
+				AntigravityModelSelection: cliproxyauth.AntigravityModelSelection{
+					ID:              "gemini-4-carbon-high",
+					MaxOutputTokens: 65536,
+				},
+				Level: thinking.LevelHigh,
+			},
+			wantLevel:       "HIGH",
+			wantRawThoughts: true,
+			wantEnable:      true,
+		},
+		{
+			name:         "gemini_source_format_with_snake_case_thinking_config",
+			sourceFormat: sdktranslator.FormatGemini,
+			reqPayload:   `{"generationConfig":{"thinking_config":{"thinking_level":"HIGH","include_thoughts":true,"include_raw_thoughts":true,"enable_thinking":true}}}`,
+			docPayload:   `{"request":{"generationConfig":{"thinking_config":{"thinking_level":"HIGH","include_thoughts":true,"include_raw_thoughts":true,"enable_thinking":true}}}}`,
+			model: AntigravityRequestModel{
+				AntigravityModelSelection: cliproxyauth.AntigravityModelSelection{
+					ID:              "gemini-4-carbon-high",
+					MaxOutputTokens: 65536,
+				},
+				Level: thinking.LevelHigh,
+			},
+			wantLevel:       "HIGH",
+			wantInclude:     boolPtr(true),
+			wantRawThoughts: true,
+			wantEnable:      true,
+		},
+		{
+			name:         "empty_level_with_positive_max_output_tokens_falls_back_to_body_thinking_config",
+			sourceFormat: sdktranslator.FormatAntigravity,
+			reqPayload:   `{"request":{"generationConfig":{"thinking_config":{"thinking_level":"HIGH","include_raw_thoughts":true,"enable_thinking":true}}}}`,
+			docPayload:   `{"request":{"generationConfig":{"thinking_config":{"thinking_level":"HIGH","include_raw_thoughts":true,"enable_thinking":true}}}}`,
+			model: AntigravityRequestModel{
+				AntigravityModelSelection: cliproxyauth.AntigravityModelSelection{
+					ID:              "gemini-4-carbon-high",
+					MaxOutputTokens: 65536,
+				},
+				Level: "",
+			},
+			wantLevel:       "HIGH",
+			wantRawThoughts: true,
+			wantEnable:      true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := ojson.NewDocString(tc.docPayload)
+			req := cliproxyexecutor.Request{
+				Model:   tc.model.ID,
+				Payload: []byte(tc.reqPayload),
+			}
+			opts := cliproxyexecutor.Options{
+				SourceFormat:    tc.sourceFormat,
+				OriginalRequest: []byte(tc.reqPayload),
+			}
+			if errApply := ApplyAntigravityRequestThinkingDoc(doc, req, opts, tc.model); errApply != nil {
+				t.Fatalf("ApplyAntigravityRequestThinkingDoc() error = %v", errApply)
+			}
+			if doc.Get("request.generationConfig.thinking_config").Exists() {
+				t.Fatalf("expected request.generationConfig.thinking_config to be removed; body=%s", doc.String())
+			}
+			if gotLevel := doc.Get("request.generationConfig.thinkingConfig.thinkingLevel").String(); gotLevel != tc.wantLevel {
+				t.Fatalf("thinkingLevel = %q, want %q; body=%s", gotLevel, tc.wantLevel, doc.String())
+			}
+			if tc.wantInclude != nil {
+				include := doc.Get("request.generationConfig.thinkingConfig.includeThoughts")
+				wantType := ojson.False
+				if *tc.wantInclude {
+					wantType = ojson.True
+				}
+				if include.Type != wantType {
+					t.Fatalf("includeThoughts = %q (type=%v), want %v; body=%s", include.Raw, include.Type, *tc.wantInclude, doc.String())
+				}
+			}
+			rawThoughts := doc.Get("request.generationConfig.thinkingConfig.includeRawThoughts")
+			wantRawType := ojson.False
+			if tc.wantRawThoughts {
+				wantRawType = ojson.True
+			}
+			if rawThoughts.Type != wantRawType {
+				t.Fatalf("includeRawThoughts = %q (type=%v), want %v; body=%s", rawThoughts.Raw, rawThoughts.Type, tc.wantRawThoughts, doc.String())
+			}
+			enableThinking := doc.Get("request.generationConfig.thinkingConfig.enableThinking")
+			wantEnableType := ojson.False
+			if tc.wantEnable {
+				wantEnableType = ojson.True
+			}
+			if enableThinking.Type != wantEnableType {
+				t.Fatalf("enableThinking = %q (type=%v), want %v; body=%s", enableThinking.Raw, enableThinking.Type, tc.wantEnable, doc.String())
+			}
+		})
+	}
 }
