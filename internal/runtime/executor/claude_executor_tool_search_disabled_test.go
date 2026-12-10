@@ -38,6 +38,10 @@ const toolSearchExecutorGoldenPayload = `{"model":"claude-sonnet-4-5","input":[`
 
 var toolSearchExecutorGoldenCCH = regexp.MustCompile(`cch=[0-9a-f]+;`)
 
+// Fleet seam (CLI wire parity): the synthesised cc_prompt_id is salted per
+// process, so the golden pins its shape, not its value.
+var toolSearchExecutorGoldenPromptID = regexp.MustCompile(`cc_prompt_id=[0-9a-f-]+;`)
+
 // toolSearchExecutorGoldenDate is the calendar day the dev golden was recorded
 // on. OAuth cloaking injects a currentDate reminder, so the render pins the
 // executor clock to this day to keep the golden comparison date-independent.
@@ -91,7 +95,7 @@ func renderToolSearchExecutorGolden(t *testing.T) map[string]string {
 			// OAuth cloaking derives metadata.user_id from a random device id,
 			// and the billing header's cch hash covers it.
 			body, _ := ojson.DeleteBytes(upstream.body, "metadata.user_id")
-			golden[authName+"/"+path] = toolSearchExecutorGoldenCCH.ReplaceAllString(string(body), "cch=0;")
+			golden[authName+"/"+path] = toolSearchExecutorGoldenPromptID.ReplaceAllString(toolSearchExecutorGoldenCCH.ReplaceAllString(string(body), "cch=0;"), "cc_prompt_id=0;")
 		}
 	}
 	return golden

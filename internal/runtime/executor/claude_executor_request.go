@@ -1491,10 +1491,17 @@ func applyClaudeHeadersWithDeviceProfile(
 	helperProfile bool,
 	resolvedProfile *helps.ClaudeDeviceProfile,
 	sessionIDs ...string,
-) error {
+) (errApply error) {
 	if r == nil {
 		return nil
 	}
+	// Fleet seam (CLI wire parity): runs on every return path, after the
+	// header set is complete.
+	defer func() {
+		if errApply == nil {
+			helps.ApplyClaudeFleetCLIWireParity(r.Header, incomingHeaders)
+		}
+	}()
 	hdrDefault := func(cfgVal, fallback string) string {
 		if cfgVal != "" {
 			return cfgVal

@@ -596,7 +596,7 @@ func resolveClaudeContinuityTags(
 	} else if hasPriorCommitted && storedPromptID != "" && (hasContinuitySession || !isNewTurn) {
 		promptID = storedPromptID
 	} else if !hasExecutionMetadata && (!hasContinuitySession || !hasPriorCommitted) {
-		promptID = helps.ClaudeDeterministicPromptID("cpa:prompt:" + claudeBillingFingerprintMessageText(payload))
+		promptID = helps.ClaudeDeterministicPromptID(helps.FleetClaudePromptIDSeed(credIdentity, sessionID, claudeBillingFingerprintMessageText(payload)))
 	} else {
 		promptID = storedPromptID
 	}
@@ -671,7 +671,7 @@ func resolveClaudeContinuityTagsDoc(
 	} else if hasPriorCommitted && storedPromptID != "" && (hasContinuitySession || !isNewTurn) {
 		promptID = storedPromptID
 	} else if !hasExecutionMetadata && (!hasContinuitySession || !hasPriorCommitted) {
-		promptID = helps.ClaudeDeterministicPromptID("cpa:prompt:" + claudeBillingFingerprintMessageTextDoc(doc))
+		promptID = helps.ClaudeDeterministicPromptID(helps.FleetClaudePromptIDSeed(credIdentity, sessionID, claudeBillingFingerprintMessageTextDoc(doc)))
 	} else {
 		promptID = storedPromptID
 	}

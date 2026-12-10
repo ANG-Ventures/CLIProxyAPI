@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -13,6 +14,8 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
+
+var claudeUAFieldsPromptID = regexp.MustCompile(`cch=[0-9a-f]+; cc_prompt_id=[0-9a-f-]+;`)
 
 func TestClaudeExecutorUserAgentFieldsPreserveNativePayload(t *testing.T) {
 	for _, testCase := range []struct {
@@ -118,10 +121,14 @@ func testClaudeExecutorUserAgentFields(t *testing.T, stabilize bool) {
 					} else if len(system.Array()) != 2 || system.Get("1").Raw != ojson.GetBytes(payload, "system.1").Raw {
 						t.Fatalf("native system blocks were rebuilt: %s", system.Raw)
 					}
+					// Fleet seam (CLI wire parity): each case runs on its own credential,
+					// and the synthesised cc_prompt_id is scoped to the credential (cch
+					// signs the body, so it follows the id).
+					systemRaw := claudeUAFieldsPromptID.ReplaceAllString(system.Raw, "cch=0; cc_prompt_id=0;")
 					if nativeSystem == "" {
-						nativeSystem = system.Raw
-					} else if system.Raw != nativeSystem {
-						t.Fatalf("extended UA changed the native prefix\n got: %s\nwant: %s", system.Raw, nativeSystem)
+						nativeSystem = systemRaw
+					} else if systemRaw != nativeSystem {
+						t.Fatalf("extended UA changed the native prefix\n got: %s\nwant: %s", systemRaw, nativeSystem)
 					}
 					wantUserAgent := testCase.userAgent
 					if stabilize {
