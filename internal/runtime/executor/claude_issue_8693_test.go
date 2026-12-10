@@ -169,6 +169,7 @@ func TestClaudeExecutor_CloakedSDKCLIFirstPartySignals_Issue8693(t *testing.T) {
 }
 
 func TestClaudeExecutor_PassthroughRestoresFirstPartySignalsAndContinuity_Issue8693(t *testing.T) {
+	enableFleetClaudeFirstPartyCompletion(t) // fleet seam: upstream 704d76b3 behaviour
 	helps.ResetClaudeDiagnosticsForTest()
 	t.Cleanup(helps.ResetClaudeDiagnosticsForTest)
 
@@ -405,6 +406,7 @@ func TestClaudeExecutor_PassthroughRestoresFirstPartySignalsAndContinuity_Issue8
 }
 
 func TestClaudeExecutor_FirstPartySignalBoundaries_Issue8693(t *testing.T) {
+	enableFleetClaudeFirstPartyCompletion(t) // fleet seam: upstream 704d76b3 behaviour
 	helps.ResetClaudeDiagnosticsForTest()
 	t.Cleanup(helps.ResetClaudeDiagnosticsForTest)
 

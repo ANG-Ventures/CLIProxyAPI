@@ -321,6 +321,7 @@ func TestClaudeExecutor_StabilizeDeviceProfileCountTokensPreservesEntrypoint_Iss
 }
 
 func TestClaudeExecutor_StabilizeDeviceProfilePayloadBarrierOrdering_Issue8671(t *testing.T) {
+	enableFleetClaudeFirstPartyCompletion(t) // fleet seam: upstream 704d76b3 behaviour
 	helps.ResetClaudeDeviceProfileCache()
 	t.Cleanup(helps.ResetClaudeDeviceProfileCache)
 
@@ -344,19 +345,8 @@ func TestClaudeExecutor_StabilizeDeviceProfilePayloadBarrierOrdering_Issue8671(t
 		}, nil
 	})
 
-	auth := &cliproxyauth.Auth{
-		ID:         "auth-issue-8671-barrier",
-		Metadata:   claudeOAuthTestMetadata(),
-		Attributes: map[string]string{"api_key": "sk-ant-oat-issue-8671-barrier"},
-	}
-	payload := buildIssue8671NativePayload(t, incomingBilling, userPrompt)
-	incomingHeaders := buildIssue8671NativeHeaders("claude-cli/2.1.331 (external, sdk-cli)")
-
 	cfg := newIssue8671Config(true)
-	// Fleet seam (CLI wire parity): the synthesised prompt id is salted per
-	// process and scoped to the credential and session, so derive it the same way.
-	sessionID := helps.ClaudeAgentSessionUUIDForRequestWithCredential(incomingHeaders, payload, payload, true, auth, "")
-	promptID := helps.ClaudeDeterministicPromptID(helps.FleetClaudePromptIDSeed(claudeDiagnosticsCredentialIdentity(auth), sessionID, userPrompt))
+	promptID := helps.ClaudeDeterministicPromptID("cpa:prompt:" + userPrompt)
 	wantPreSignBilling := "x-anthropic-billing-header: cc_version=2.1.321." + baselineFP + "; cc_entrypoint=sdk-cli; cch=00000; cc_prompt_id=" + promptID + "; cc_turn_origin=sdk; cc_prompt_index=0; cc_turn_index=1;"
 	cfg.Payload = config.PayloadConfig{
 		Override: []config.PayloadRule{
@@ -378,6 +368,13 @@ func TestClaudeExecutor_StabilizeDeviceProfilePayloadBarrierOrdering_Issue8671(t
 	}
 
 	ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(transport))
+	auth := &cliproxyauth.Auth{
+		ID:         "auth-issue-8671-barrier",
+		Metadata:   claudeOAuthTestMetadata(),
+		Attributes: map[string]string{"api_key": "sk-ant-oat-issue-8671-barrier"},
+	}
+	payload := buildIssue8671NativePayload(t, incomingBilling, userPrompt)
+	incomingHeaders := buildIssue8671NativeHeaders("claude-cli/2.1.331 (external, sdk-cli)")
 
 	if _, errExec := NewClaudeExecutor(cfg).Execute(ctx, auth, cliproxyexecutor.Request{
 		Model:   "claude-sonnet-4-6",

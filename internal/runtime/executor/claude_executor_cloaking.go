@@ -596,7 +596,7 @@ func resolveClaudeContinuityTags(
 	} else if hasPriorCommitted && storedPromptID != "" && (hasContinuitySession || !isNewTurn) {
 		promptID = storedPromptID
 	} else if !hasExecutionMetadata && (!hasContinuitySession || !hasPriorCommitted) {
-		promptID = helps.ClaudeDeterministicPromptID(helps.FleetClaudePromptIDSeed(credIdentity, sessionID, claudeBillingFingerprintMessageText(payload)))
+		promptID = helps.ClaudeDeterministicPromptID("cpa:prompt:" + claudeBillingFingerprintMessageText(payload))
 	} else {
 		promptID = storedPromptID
 	}
@@ -671,7 +671,7 @@ func resolveClaudeContinuityTagsDoc(
 	} else if hasPriorCommitted && storedPromptID != "" && (hasContinuitySession || !isNewTurn) {
 		promptID = storedPromptID
 	} else if !hasExecutionMetadata && (!hasContinuitySession || !hasPriorCommitted) {
-		promptID = helps.ClaudeDeterministicPromptID(helps.FleetClaudePromptIDSeed(credIdentity, sessionID, claudeBillingFingerprintMessageTextDoc(doc)))
+		promptID = helps.ClaudeDeterministicPromptID("cpa:prompt:" + claudeBillingFingerprintMessageTextDoc(doc))
 	} else {
 		promptID = storedPromptID
 	}
@@ -813,10 +813,6 @@ func claudeCCHFallbackBillingHeaderDoc(ctx context.Context, cfg *config.Config, 
 			promptIndex = continuityCtx.PromptIndex
 			turnIndex = continuityCtx.TurnIndex
 		}
-		// Fleet seam (CLI wire parity): the pinned CLI's turn position.
-		if p, t, okCLI := helps.FleetClaudeCLITurnPosition(helps.DefaultClaudeVersion(cfg), turnOrigin, doc.Get("messages")); okCLI {
-			promptIndex, turnIndex = p, t
-		}
 	}
 	return generateBillingHeaderWithTurn(
 		true,
@@ -936,10 +932,6 @@ func completeClaudePassthroughBillingTurnFieldsDoc(
 			if ok {
 				promptIdx = cCtx.PromptIndex
 				turnIdx = cCtx.TurnIndex
-			}
-			// Fleet seam (CLI wire parity): the pinned CLI's turn position.
-			if p, t, okCLI := helps.FleetClaudeCLITurnPosition(extractClaudeBillingTagValue(updated, "cc_version"), claudeTurnOriginForEntrypoint(billingEntrypoint), doc.Get("messages")); okCLI {
-				promptIdx, turnIdx = p, t
 			}
 			if promptIdx < 0 {
 				promptIdx = 0
@@ -3405,10 +3397,6 @@ func applyCloakingInternalDoc(
 	if !isProbeOrHelper && !isSubagent {
 		turnOrigin = claudeTurnOriginForEntrypoint(effectiveEntrypoint)
 		includeTurnCounters = isFirstPartyUpstream
-		// Fleet seam (CLI wire parity): the pinned CLI's turn position.
-		if p, t, okCLI := helps.FleetClaudeCLITurnPosition(billingVersion, turnOrigin, doc.Get("messages")); okCLI {
-			promptIndex, turnIndex = p, t
-		}
 	}
 	prefixBlocks, errPrefix := helps.ResolveClaudeCloakSystemPromptPrefix(settings.systemPromptPrefix, settings.systemPromptPrefixFile)
 	if errPrefix != nil {

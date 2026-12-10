@@ -1491,17 +1491,10 @@ func applyClaudeHeadersWithDeviceProfile(
 	helperProfile bool,
 	resolvedProfile *helps.ClaudeDeviceProfile,
 	sessionIDs ...string,
-) (errApply error) {
+) error {
 	if r == nil {
 		return nil
 	}
-	// Fleet seam (CLI wire parity): runs on every return path, after the
-	// header set is complete.
-	defer func() {
-		if errApply == nil {
-			helps.ApplyClaudeFleetCLIWireParity(r.Header, incomingHeaders)
-		}
-	}()
 	hdrDefault := func(cfgVal, fallback string) string {
 		if cfgVal != "" {
 			return cfgVal
@@ -1585,7 +1578,8 @@ func applyClaudeHeadersWithDeviceProfile(
 		if advisorNeeded {
 			baseBetas = withClaudeAdvisorToolBeta(baseBetas)
 		}
-		willMergePassthroughFirstParty := isAnthropicBase && !countTokens && !helperProfile && !wirePolicy.Uncloak && !wirePolicy.ExplicitNever && !helps.IsClaudeProbeOrHelperRequest(body) && (applyCLIFingerprint || useOAuthBetas)
+		// Fleet seam: off keeps the caller's beta list (claude_fleet_first_party_switch.go).
+		willMergePassthroughFirstParty := fleetClaudePassthroughFirstPartyCompletion && isAnthropicBase && !countTokens && !helperProfile && !wirePolicy.Uncloak && !wirePolicy.ExplicitNever && !helps.IsClaudeProbeOrHelperRequest(body) && (applyCLIFingerprint || useOAuthBetas)
 		// Measured Haiku helper requests already carry their own cache-ttl beta
 		// choice (omitting extended-cache-ttl on 2.1.220/2.1.280/2.1.321 probes/title
 		// helpers), while helpers arriving via ANTHROPIC_BASE_URL still need
@@ -1941,7 +1935,9 @@ func applyClaudeHeadersWithDeviceProfile(
 	// passthrough). Real Claude Code omits these when ANTHROPIC_BASE_URL points
 	// to a proxy. Unconfirmed caller values are never forwarded; CPA sets
 	// authoritative defaults instead.
-	if isAnthropicBase && !countTokens && !helperProfile && !wirePolicy.Uncloak && !wirePolicy.ExplicitNever && !helps.IsClaudeProbeOrHelperRequest(body) {
+	// Fleet seam: passthrough (uncloaked) requests get none of these unless the
+	// switch is on; a caller's own values are forwarded above.
+	if (fleetClaudePassthroughFirstPartyCompletion || wirePolicy.Cloak) && isAnthropicBase && !countTokens && !helperProfile && !wirePolicy.Uncloak && !wirePolicy.ExplicitNever && !helps.IsClaudeProbeOrHelperRequest(body) {
 		isSubagent := helps.IsClaudeSubagentRequest(incomingHeaders, body)
 		if !isSubagent && r.Header.Get("X-Claude-Code-Request-Class") == "" {
 			r.Header.Set("X-Claude-Code-Request-Class", "main")

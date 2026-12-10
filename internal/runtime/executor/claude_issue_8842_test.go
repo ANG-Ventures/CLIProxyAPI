@@ -42,6 +42,7 @@ func indexOfHeaderName(names []string, target string) int {
 }
 
 func TestClaudeWireHeaders_Issue8842_LowercaseAndOrder(t *testing.T) {
+	enableFleetClaudeFirstPartyCompletion(t) // fleet seam: upstream 704d76b3 behaviour
 	helps.ResetClaudeDiagnosticsForTest()
 	t.Cleanup(helps.ResetClaudeDiagnosticsForTest)
 
@@ -179,6 +180,7 @@ func TestClaudeWireHeaders_Issue8842_LowercaseAndOrder(t *testing.T) {
 }
 
 func TestClaudeAnthropicBetaOrder_Issue8842_Native21321Captures(t *testing.T) {
+	enableFleetClaudeFirstPartyCompletion(t) // fleet seam: upstream 704d76b3 behaviour
 	helps.ResetClaudeDiagnosticsForTest()
 	t.Cleanup(helps.ResetClaudeDiagnosticsForTest)
 
