@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/google/uuid"
 )
 
@@ -79,6 +80,54 @@ var fleetPromptIDSalt = func() string {
 // sessions or subscriptions.
 func FleetClaudePromptIDSeed(credentialIdentity, sessionID, promptText string) string {
 	return "cpa:prompt:" + fleetPromptIDSalt + "\x00" + credentialIdentity + "\x00" + sessionID + "\x00" + promptText
+}
+
+// FleetClaudeCLITurnPosition returns cc_prompt_index and cc_turn_index the way
+// the pinned CLI computes them, for a billing block stamped with ccVersion
+// older than 2.1.321 (ok=false otherwise, or when messages holds no prompt).
+// Measured first-party on 2.1.290 (three prompts in one session, tui and sdk;
+// the CLI's turn-position code, Ifn/tit): every prompt the user sends is a new
+// turn (turn index 1, 2, 3, ...); the prompt index counts only human-origin
+// turns, starting at 1, and stays 0 for sdk-origin turns; a tool_result
+// continuation keeps the position of the prompt it continues. Upstream counts
+// a new prompt as prompt+1 / turn 1 and a continuation as turn+1, and resets
+// to 0/1 without a native session id, which the CLI behind a proxy base URL
+// does not send. The transcript carries every prompt, so the position is
+// derived from it: the same value on a retry, after a unit restart, and on
+// whichever unit serves the request.
+func FleetClaudeCLITurnPosition(ccVersion, turnOrigin string, messages ojson.Result) (promptIndex, turnIndex int, ok bool) {
+	parts := strings.SplitN(strings.TrimSpace(ccVersion), ".", 4)
+	if len(parts) < 3 {
+		return 0, 0, false
+	}
+	version, okVersion := parseClaudeSemver(strings.Join(parts[:3], "."))
+	if !okVersion || version.Compare(fleetFirstPartyCompletionVersion) >= 0 || !messages.IsArray() {
+		return 0, 0, false
+	}
+	for _, msg := range messages.Array() {
+		if msg.Get("role").String() != "user" {
+			continue
+		}
+		prompt := true
+		if content := msg.Get("content"); content.IsArray() {
+			for _, part := range content.Array() {
+				if part.Get("type").String() == "tool_result" {
+					prompt = false
+					break
+				}
+			}
+		}
+		if prompt {
+			turnIndex++
+		}
+	}
+	if turnIndex == 0 {
+		return 0, 0, false
+	}
+	if turnOrigin == "human" {
+		promptIndex = turnIndex
+	}
+	return promptIndex, turnIndex, true
 }
 
 func callerSentBeta(incoming http.Header, want string) bool {

@@ -70,7 +70,14 @@ def run(cmd, cwd=None, env=None, timeout=1800):
         rc, out = p.returncode, (p.stdout + p.stderr)
     except subprocess.TimeoutExpired as exc:
         rc, out = 124, 'timeout after %ss: %s' % (timeout, exc)
-    return rc, out[-4000:], round(time.time() - t0, 1)
+    tail = out[-4000:]
+    if rc:
+        # A failing package's `--- FAIL` lines scroll out of the last 4000 chars under the log
+        # noise of later tests; keep them so summary.json names the failing test.
+        fails = [l for l in out.splitlines() if l.lstrip().startswith('--- FAIL') or l.startswith('panic:')]
+        if fails:
+            tail = 'failing: ' + '\n'.join(fails[:40]) + '\n...\n' + tail
+    return rc, tail, round(time.time() - t0, 1)
 
 
 def main():
