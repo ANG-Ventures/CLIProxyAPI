@@ -211,12 +211,13 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 		ToolUsageDetails:      usageDetail.ToolUsageDetails.Clone(),
 		Iterations:            usageDetail.IterationSlice(),
 		CostDetails:           usageDetail.CostDetails.Clone(),
-		CacheKeySource:       promptCacheKey.Source,
-		CacheKeyID:           promptCacheKey.ID,
-		PrefixFP:             promptFP.Prefix,
-		PromptFP:             promptFP.Prompt,
-		ParentFP:             promptFP.Parent,
-		CallerClaim:          clientRequestMetadata.CallerClaim,
+		CacheKeySource:        promptCacheKey.Source,
+		CacheKeyID:            promptCacheKey.ID,
+		PrefixFP:              promptFP.Prefix,
+		PromptFP:              promptFP.Prompt,
+		ParentFP:              promptFP.Parent,
+		CallerClaim:           clientRequestMetadata.CallerClaim,
+		Measurements:          usageDetail.MeasurementSlice(),
 	})
 	if err != nil {
 		return
@@ -280,7 +281,8 @@ type queuedUsageDetail struct {
 	// CallerClaim is the validated X-Fleet-Caller identity (harness, agent, platform, card, kind, ...)
 	// the client declared. Several callers share one api_key, so the key names the CALLER CLASS while
 	// this names the spender. A claim, for attribution only; absent when the client sent none.
-	CallerClaim map[string]string `json:"caller_claim,omitempty"`
+	CallerClaim  map[string]string       `json:"caller_claim,omitempty"`
+	Measurements []coreusage.Measurement `json:"measurements,omitempty"`
 }
 
 type requestDetail struct {

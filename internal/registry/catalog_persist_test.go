@@ -106,7 +106,7 @@ func codexProHas(id string) bool {
 // A restart with an unreachable source lists the last published remote
 // catalog, not the build-time embed.
 func TestCatalogRestartLoadsSavedCopyWhenSourceUnreachable(t *testing.T) {
-	const newModel = "gpt-6.2-sol"
+	const newModel = "gpt-fleet-catalog-probe"
 	restoreEmbeddedCatalog(t)
 	useCatalogStateDir(t)
 	if codexProHas(newModel) {
@@ -191,7 +191,7 @@ func TestCatalogLocalSourceIsNotPersisted(t *testing.T) {
 		t.Fatal(errMkdir)
 	}
 	source := filepath.Join(dir, "catalog.catalog")
-	local := catalogWithExtraCodexModel(t, "gpt-6.2-sol")
+	local := catalogWithExtraCodexModel(t, "gpt-fleet-catalog-probe")
 	if errWrite := os.WriteFile(source, local, 0o600); errWrite != nil {
 		t.Fatal(errWrite)
 	}
@@ -212,7 +212,7 @@ func TestCatalogLocalSourceIsNotPersisted(t *testing.T) {
 // source "" (the built-in remote URLs). That default source must be saved and
 // restored too, or a restart without DNS lists only the embed.
 func TestCatalogDefaultSourceSavedAndRestored(t *testing.T) {
-	const newModel = "gpt-6.2-sol"
+	const newModel = "gpt-fleet-catalog-probe"
 	restoreEmbeddedCatalog(t)
 	dir := useCatalogStateDir(t)
 	if codexProHas(newModel) {
