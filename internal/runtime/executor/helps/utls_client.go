@@ -241,8 +241,11 @@ func claudeCodeTLSClientHelloSpec() *tls.ClientHelloSpec {
 				tls.PKCS1WithSHA384,
 				tls.PSSWithSHA512,
 				tls.PKCS1WithSHA512,
-				tls.Ed25519,
-				tls.ECDSAWithP521AndSHA512,
+				// fleet seam (t_12db1506, owner ruling Discord 1580521429315751967):
+				// upstream's 2.1.334 capture also offers Ed25519 (0x0807) and
+				// ECDSA P-521 (0x0603) here. The fleet's pinned CLI 2.1.290 offers
+				// neither, so they are left out and this list equals its capture.
+				// Pinned by TestFleetClaudeCodeHelloOmitsEd25519AndP521.
 				tls.PKCS1WithSHA1,
 			}},
 			&tls.SCTExtension{},
