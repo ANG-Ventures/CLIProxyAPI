@@ -1436,6 +1436,8 @@ type statusErr struct {
 	aicodeScopeMissing           bool
 	tosAppealURL                 string
 	tosAppealURLText             string
+	// upstreamErrorEvent marks an error built from an upstream in-stream error event.
+	upstreamErrorEvent bool
 	// diagnostic is a content-free detail for logs only; it never reaches clients.
 	diagnostic string
 }
@@ -1463,6 +1465,10 @@ func (e statusErr) LogDiagnostic() string { return e.diagnostic }
 // IsStreamTruncated marks a locally synthesized failure for an accepted
 // upstream stream that ended without its terminal frame.
 func (e statusErr) IsStreamTruncated() bool { return e.streamTruncated }
+
+// IsUpstreamErrorEvent marks an error the upstream sent as an in-stream error
+// event, which the conductor records even if the caller then cancels.
+func (e statusErr) IsUpstreamErrorEvent() bool { return e.upstreamErrorEvent }
 
 // IsTransientRateLimit marks a transient per-model capacity/admission 429
 // that must not be recorded as credential quota exhaustion.
@@ -1523,6 +1529,17 @@ func newGeminiZeroOutputStatusErr(msg string) statusErr {
 	}
 }
 
+// newGeminiZeroOutputStreamErr builds the zero-output failure that ends a stream.
+// When the stream already emitted the upstream's error event (prev carries the
+// marker), the failure keeps the marker, so a caller that cancels after reading
+// that event does not hide the failure from the conductor.
+func newGeminiZeroOutputStreamErr(prev error, msg string) statusErr {
+	err := newGeminiZeroOutputStatusErr(msg)
+	var prevStatus statusErr
+	err.upstreamErrorEvent = errors.As(prev, &prevStatus) && prevStatus.upstreamErrorEvent
+	return err
+}
+
 // newGeminiTranslatedClaudeErrorStatusErr preserves ErrorCodeTransientTransport
 // when a translated Claude error payload originates from zero-output
 // MALFORMED_FUNCTION_CALL (for instance when groundingChunks bypassed the
@@ -1530,9 +1547,11 @@ func newGeminiZeroOutputStatusErr(msg string) statusErr {
 func newGeminiTranslatedClaudeErrorStatusErr(msg string) statusErr {
 	if strings.EqualFold(strings.TrimSpace(ojson.Get(msg, "type").String()), "error") &&
 		strings.Contains(ojson.Get(msg, "error.message").String(), "MALFORMED_FUNCTION_CALL") {
-		return newGeminiZeroOutputStatusErr(msg)
+		err := newGeminiZeroOutputStatusErr(msg)
+		err.upstreamErrorEvent = true
+		return err
 	}
-	return statusErr{code: http.StatusBadGateway, msg: msg}
+	return statusErr{code: http.StatusBadGateway, msg: msg, upstreamErrorEvent: true}
 }
 
 const openAICompatTPMFallbackRetryAfter = time.Minute

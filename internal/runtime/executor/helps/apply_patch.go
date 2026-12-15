@@ -77,6 +77,10 @@ func PublishTranslatedClaudeStreamFailure(ctx context.Context, retainedErr error
 
 // StopTranslatedClaudeStream publishes failure usage and propagates a terminal StreamChunk.Err
 // once after a translated Claude stream emitted an SSE error event.
+//
+// The error is delivered even when ctx is already canceled: the caller may have
+// canceled because it read that error event, and the conductor drains a canceled
+// stream to record the upstream failure.
 func StopTranslatedClaudeStream(ctx context.Context, retainedErr *error, reporter *UsageReporter, streamUsage *StreamUsageBuffer, out chan<- cliproxyexecutor.StreamChunk) bool {
 	if retainedErr == nil || *retainedErr == nil {
 		return false
@@ -84,15 +88,7 @@ func StopTranslatedClaudeStream(ctx context.Context, retainedErr *error, reporte
 	err := *retainedErr
 	*retainedErr = nil
 	PublishTranslatedClaudeStreamFailure(ctx, err, reporter, streamUsage)
-	select {
-	case out <- cliproxyexecutor.StreamChunk{Err: err}:
-		return true
-	default:
-	}
-	select {
-	case out <- cliproxyexecutor.StreamChunk{Err: err}:
-	case <-ctx.Done():
-	}
+	out <- cliproxyexecutor.StreamChunk{Err: err}
 	return true
 }
 
