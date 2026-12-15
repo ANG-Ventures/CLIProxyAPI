@@ -3,6 +3,7 @@ package helps
 import (
 	"bytes"
 	"context"
+	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -78,9 +79,11 @@ func PublishTranslatedClaudeStreamFailure(ctx context.Context, retainedErr error
 // StopTranslatedClaudeStream publishes failure usage and propagates a terminal StreamChunk.Err
 // once after a translated Claude stream emitted an SSE error event.
 //
-// The error is delivered even when ctx is already canceled: the caller may have
-// canceled because it read that error event, and the conductor drains a canceled
-// stream to record the upstream failure.
+// The error is still offered after ctx is canceled: the caller may have canceled
+// because it read that error event, and the conductor drains a canceled stream to
+// record the upstream failure. That offer is bounded by
+// stopTranslatedStreamCanceledSendWait so a consumer that cancels and stops reading
+// cannot block the executor goroutine (and its close of out) forever.
 func StopTranslatedClaudeStream(ctx context.Context, retainedErr *error, reporter *UsageReporter, streamUsage *StreamUsageBuffer, out chan<- cliproxyexecutor.StreamChunk) bool {
 	if retainedErr == nil || *retainedErr == nil {
 		return false
@@ -88,9 +91,29 @@ func StopTranslatedClaudeStream(ctx context.Context, retainedErr *error, reporte
 	err := *retainedErr
 	*retainedErr = nil
 	PublishTranslatedClaudeStreamFailure(ctx, err, reporter, streamUsage)
-	out <- cliproxyexecutor.StreamChunk{Err: err}
+	chunk := cliproxyexecutor.StreamChunk{Err: err}
+	select {
+	case out <- chunk:
+		return true
+	default:
+	}
+	select {
+	case out <- chunk:
+		return true
+	case <-ctx.Done():
+	}
+	timer := time.NewTimer(stopTranslatedStreamCanceledSendWait)
+	defer timer.Stop()
+	select {
+	case out <- chunk:
+	case <-timer.C:
+	}
 	return true
 }
+
+// stopTranslatedStreamCanceledSendWait bounds how long StopTranslatedClaudeStream
+// keeps offering the terminal error after ctx is done.
+const stopTranslatedStreamCanceledSendWait = 5 * time.Second
 
 // ApplyPatchTranslationError consumes only the optional translator error state.
 func ApplyPatchTranslationError(param any) error {
