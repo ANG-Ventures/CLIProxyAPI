@@ -269,7 +269,18 @@ func shouldRecordCanceledUpstreamError(provider string, err error) bool {
 	if statusCodeFromError(err) == http.StatusTooManyRequests && isCredentialScopedError(err) {
 		return true
 	}
+	if isUpstreamErrorEventError(err) {
+		return true
+	}
 	return isConfirmedCanceledTerminalCredentialError(provider, err)
+}
+
+// isUpstreamErrorEventError reports whether err is an error event the upstream
+// sent in-stream. A caller that cancels after reading that event must not hide
+// the upstream failure from credential accounting.
+func isUpstreamErrorEventError(err error) bool {
+	eventErr, ok := errors.AsType[cliproxyexecutor.UpstreamErrorEventError](err)
+	return ok && eventErr != nil && eventErr.IsUpstreamErrorEvent()
 }
 
 // recordCanceledUpstreamCooldown keeps an upstream-confirmed cooldown or
