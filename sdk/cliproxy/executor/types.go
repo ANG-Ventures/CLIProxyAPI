@@ -437,6 +437,15 @@ type StreamTruncatedError interface {
 	IsStreamTruncated() bool
 }
 
+// UpstreamErrorEventError identifies a terminal error the upstream itself sent
+// as an in-stream error event. The upstream decided the outcome before the
+// caller could react to it, so auth managers record it even when the caller
+// cancels right after receiving the error event.
+type UpstreamErrorEventError interface {
+	error
+	IsUpstreamErrorEvent() bool
+}
+
 // TransientRateLimitError identifies a transient per-model capacity or
 // admission rejection (for example a Codex turn_rate_limit_exceeded 429).
 // The credential's plan quota is not exhausted, so auth managers must not
