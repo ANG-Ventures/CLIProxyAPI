@@ -12,6 +12,7 @@ import (
 
 	. "github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -254,6 +255,14 @@ func (h *BaseAPIHandler) getRequestDetailsWithOptions(modelName string, allowIma
 
 	providers = RegisteredModelProviders(resolvedModelName, baseModel)
 
+	// The registry lookup falls back to the lower-cased id, but upstreams match
+	// model ids exactly: a wrongly cased id went upstream as typed, was refused
+	// as not found, and the refusal benched the real model for 12 hours.
+	// Answer a name the catalogue does not hold in this exact spelling locally.
+	if len(providers) > 0 && !catalogueHoldsExactModel(resolvedModelName, baseModel) {
+		providers = nil
+	}
+
 	if len(providers) == 0 {
 		// The client asked for a model this proxy cannot route. Report it as a request
 		// error so streaming clients receive an actionable message instead of a
@@ -276,6 +285,13 @@ func (h *BaseAPIHandler) getRequestDetailsWithOptions(modelName string, allowIma
 	// The thinking suffix is preserved in the model name itself, so no
 	// metadata-based configuration passing is needed.
 	return providers, resolvedModelName, nil
+}
+
+// catalogueHoldsExactModel reports whether the registry holds the model, or
+// its suffix-free base, under exactly the requested spelling.
+func catalogueHoldsExactModel(modelName, baseModel string) bool {
+	reg := registry.GetGlobalRegistry()
+	return len(reg.GetModelProviders(baseModel)) > 0 || len(reg.GetModelProviders(modelName)) > 0
 }
 
 // RegisteredModelProviders resolves a model and its suffix-free base against
