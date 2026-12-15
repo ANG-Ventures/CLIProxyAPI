@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -22,9 +23,10 @@ func withErrorOnlyCaptureBudget(t *testing.T, limit int64) *captureByteBudget {
 	return budget
 }
 
-// captureThrough feeds body through a deferred capture in readSize chunks and returns
-// what an error log would receive (Bytes plus status marker).
-func captureThrough(t *testing.T, logger logging.RequestLogger, body io.Reader, contentLength int64, readSize int) ([]byte, string, *deferredRequestBodyCapture) {
+// captureThrough feeds body through a deferred capture, reading chunks whose sizes cycle
+// through readSizes in order, and returns what an error log would receive (Bytes plus
+// status marker).
+func captureThrough(t *testing.T, logger logging.RequestLogger, body io.Reader, contentLength int64, readSizes []int) ([]byte, string, *deferredRequestBodyCapture) {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodPost, "/v1/messages", body)
 	request.ContentLength = contentLength
@@ -34,8 +36,8 @@ func captureThrough(t *testing.T, logger logging.RequestLogger, body io.Reader, 
 	if capture == nil {
 		t.Fatal("capture not attached")
 	}
-	buf := make([]byte, readSize)
-	for {
+	for i := 0; ; i++ {
+		buf := make([]byte, readSizes[i%len(readSizes)])
 		_, errRead := request.Body.Read(buf)
 		if errRead != nil {
 			break
@@ -63,10 +65,24 @@ func TestErrorOnlyMemoryCaptureMatchesDiskSpillCapture(t *testing.T) {
 		{"33 MiB truncated", 33 << 20, 33 << 20, func(s int) int64 { return int64(s) }},
 		{"aborted at 2 MiB of 4", 4 << 20, 2 << 20, func(s int) int64 { return int64(s) }},
 	}
+	readPatterns := []struct {
+		name  string
+		sizes []int
+	}{
+		{"read 512", []int{512}},
+		{"read 32KiB", []int{32 << 10}},
+		{"read 1MiB", []int{1 << 20}},
+		// Uneven ordered reads: the second read straddles the 1 MiB boundary
+		// (960 + 128 KiB) and later reads straddle 256 KiB segment edges.
+		{"read 960/128/32KiB", []int{960 << 10, 128 << 10, 32 << 10}},
+	}
 	for _, tc := range cases {
-		for _, readSize := range []int{512, 32 << 10, 1 << 20} {
-			t.Run(fmt.Sprintf("%s read %d", tc.name, readSize), func(t *testing.T) {
-				payload := bytes.Repeat([]byte("0123456789abcdef"), tc.size/16+1)[:tc.size]
+		for _, pattern := range readPatterns {
+			readSizes := pattern.sizes
+			t.Run(fmt.Sprintf("%s %s", tc.name, pattern.name), func(t *testing.T) {
+				// Non-periodic payload: a reordered capture must not compare equal.
+				payload := make([]byte, tc.size)
+				_, _ = rand.NewChaCha8([32]byte{byte(tc.size), byte(tc.size >> 8), byte(tc.size >> 16), byte(tc.size >> 24)}).Read(payload)
 				reader := func() io.Reader {
 					return &failingAfterReader{data: payload[:tc.sent], err: io.EOF}
 				}
@@ -78,7 +94,7 @@ func TestErrorOnlyMemoryCaptureMatchesDiskSpillCapture(t *testing.T) {
 
 				spillLogger, _ := newSpillCountingLogger(t)
 				withErrorOnlyCaptureBudget(t, 0)
-				diskBody, diskMarker, diskCapture := captureThrough(t, spillLogger, reader(), tc.contentLength(tc.size), readSize)
+				diskBody, diskMarker, diskCapture := captureThrough(t, spillLogger, reader(), tc.contentLength(tc.size), readSizes)
 				diskCapture.Cleanup()
 				if tc.size > 1<<20 && spillLogger.spills.Load() != 1 {
 					t.Fatalf("zero budget spools = %d, want 1", spillLogger.spills.Load())
@@ -86,7 +102,7 @@ func TestErrorOnlyMemoryCaptureMatchesDiskSpillCapture(t *testing.T) {
 
 				memLogger, _ := newSpillCountingLogger(t)
 				budget := withErrorOnlyCaptureBudget(t, 64<<20)
-				memBody, memMarker, memCapture := captureThrough(t, memLogger, reader(), tc.contentLength(tc.size), readSize)
+				memBody, memMarker, memCapture := captureThrough(t, memLogger, reader(), tc.contentLength(tc.size), readSizes)
 				if memLogger.spills.Load() != 0 {
 					t.Fatalf("memory path spools = %d, want 0", memLogger.spills.Load())
 				}
@@ -104,8 +120,27 @@ func TestErrorOnlyMemoryCaptureMatchesDiskSpillCapture(t *testing.T) {
 				if diskMarker != memMarker {
 					t.Fatalf("markers differ: disk %q, memory %q", diskMarker, memMarker)
 				}
-				if want := min(tc.sent, int(maxDeferredErrorRequestBodyBytes)); len(memBody) != want {
-					t.Fatalf("captured %d bytes, want %d", len(memBody), want)
+				if want := min(tc.sent, int(maxDeferredErrorRequestBodyBytes)); !bytes.Equal(memBody, payload[:want]) {
+					t.Fatalf("captured %d bytes, want the first %d payload bytes", len(memBody), want)
+				}
+
+				// Mixed path: the budget covers one overflow segment, so a body over
+				// 1.25 MiB starts in memory and spills part-way; it must still match.
+				mixedLogger, _ := newSpillCountingLogger(t)
+				mixedBudget := withErrorOnlyCaptureBudget(t, errorOnlyCaptureSegmentBytes)
+				mixedBody, mixedMarker, mixedCapture := captureThrough(t, mixedLogger, reader(), tc.contentLength(tc.size), readSizes)
+				if used := mixedBudget.used.Load(); used > mixedBudget.limit {
+					t.Fatalf("mixed budget used %d exceeds limit %d", used, mixedBudget.limit)
+				}
+				mixedCapture.Cleanup()
+				if used := mixedBudget.used.Load(); used != 0 {
+					t.Fatalf("mixed budget used after cleanup = %d, want 0", used)
+				}
+				if !bytes.Equal(diskBody, mixedBody) {
+					t.Fatalf("captured bodies differ: disk %d bytes, mixed %d bytes", len(diskBody), len(mixedBody))
+				}
+				if diskMarker != mixedMarker {
+					t.Fatalf("markers differ: disk %q, mixed %q", diskMarker, mixedMarker)
 				}
 			})
 		}
@@ -217,31 +252,60 @@ func TestErrorOnlyCaptureBudgetHoldsUnderConcurrency(t *testing.T) {
 	}
 }
 
-func TestErrorOnlyCaptureReleasesBudgetWhenHandlerPanics(t *testing.T) {
+// panicAfterReadingBody runs a 2 MiB error-only request whose handler reads the body
+// and then panics. It returns the budget the open capture held at the panic, the
+// response status, the budget left afterwards and the spool count.
+func panicAfterReadingBody(t *testing.T, limit int64) (heldAtPanic int64, status int, usedAfter int64, spills int64) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
-	budget := withErrorOnlyCaptureBudget(t, 64<<20)
+	budget := withErrorOnlyCaptureBudget(t, limit)
 	logger, _ := newSpillCountingLogger(t)
 	router := gin.New()
 	router.Use(gin.CustomRecovery(func(c *gin.Context, _ any) { c.AbortWithStatus(http.StatusInternalServerError) }))
 	router.Use(RequestLoggingMiddleware(logger))
 	router.POST("/v1/messages", func(c *gin.Context) {
 		_, _ = io.ReadAll(c.Request.Body)
-		if budget.used.Load() == 0 {
-			panic("expected an in-memory reservation while the request is open")
-		}
+		heldAtPanic = budget.used.Load()
 		panic("boom")
 	})
 	request := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(spillTestPayload("panic", 2<<20)))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
-	if response.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want 500", response.Code)
+	return heldAtPanic, response.Code, budget.used.Load(), logger.spills.Load()
+}
+
+func TestErrorOnlyCaptureReleasesBudgetWhenHandlerPanics(t *testing.T) {
+	held, status, usedAfter, spills := panicAfterReadingBody(t, 64<<20)
+	if held == 0 {
+		t.Error("no in-memory reservation was held when the handler panicked; the release below proves nothing")
 	}
-	if got := budget.used.Load(); got != 0 {
-		t.Fatalf("budget used after panic = %d, want 0", got)
+	if status != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", status)
 	}
-	if got := logger.spills.Load(); got != 0 {
-		t.Fatalf("spools = %d, want 0", got)
+	if usedAfter != 0 {
+		t.Errorf("budget used after panic = %d, want 0", usedAfter)
+	}
+	if spills != 0 {
+		t.Errorf("spools = %d, want 0", spills)
+	}
+}
+
+// Negative control for the test above: with no budget the capture spills instead of
+// reserving, and the held-at-panic reading sees 0, so that test's reservation check
+// can fail.
+func TestErrorOnlyCapturePanicReservationCheckDetectsNoReservation(t *testing.T) {
+	held, status, usedAfter, spills := panicAfterReadingBody(t, 0)
+	if held != 0 {
+		t.Errorf("held at panic = %d with a zero budget, want 0", held)
+	}
+	if status != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", status)
+	}
+	if usedAfter != 0 {
+		t.Errorf("budget used after panic = %d, want 0", usedAfter)
+	}
+	if spills != 1 {
+		t.Errorf("spools = %d, want 1 with a zero budget", spills)
 	}
 }
