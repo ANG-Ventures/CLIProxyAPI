@@ -1529,6 +1529,17 @@ func newGeminiZeroOutputStatusErr(msg string) statusErr {
 	}
 }
 
+// newGeminiZeroOutputStreamErr builds the zero-output failure that ends a stream.
+// When the stream already emitted the upstream's error event (prev carries the
+// marker), the failure keeps the marker, so a caller that cancels after reading
+// that event does not hide the failure from the conductor.
+func newGeminiZeroOutputStreamErr(prev error, msg string) statusErr {
+	err := newGeminiZeroOutputStatusErr(msg)
+	var prevStatus statusErr
+	err.upstreamErrorEvent = errors.As(prev, &prevStatus) && prevStatus.upstreamErrorEvent
+	return err
+}
+
 // newGeminiTranslatedClaudeErrorStatusErr preserves ErrorCodeTransientTransport
 // when a translated Claude error payload originates from zero-output
 // MALFORMED_FUNCTION_CALL (for instance when groundingChunks bypassed the
