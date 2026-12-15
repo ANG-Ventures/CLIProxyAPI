@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -161,6 +162,76 @@ type deferredRequestBodyCapture struct {
 	sawEOF        bool
 	skipCapture   bool
 	truncated     bool
+	// overflow holds captured bytes past the first MiB in fixed-size segments whose
+	// full capacity is reserved from errorOnlyCaptureMemoryBudget.
+	overflow         [][]byte
+	overflowReserved int64
+}
+
+const errorOnlyCaptureSegmentBytes = 256 << 10 // 256 KiB
+
+// errorOnlyCaptureMemoryBudget bounds, across all in-flight requests, the memory that
+// error-only request body captures may hold beyond their first MiB. A capture that
+// cannot reserve more spills to a temporary file as before.
+var errorOnlyCaptureMemoryBudget = &captureByteBudget{limit: 64 << 20} // 64 MiB
+
+type captureByteBudget struct {
+	limit int64
+	used  atomic.Int64
+}
+
+func (b *captureByteBudget) tryAcquire(n int64) bool {
+	for {
+		used := b.used.Load()
+		if used+n > b.limit {
+			return false
+		}
+		if b.used.CompareAndSwap(used, used+n) {
+			return true
+		}
+	}
+}
+
+func (b *captureByteBudget) release(n int64) {
+	if n > 0 {
+		b.used.Add(-n)
+	}
+}
+
+// appendOverflow stores chunk in budgeted memory segments. It returns false, storing
+// nothing, when the budget cannot cover the segments the chunk needs.
+func (c *deferredRequestBodyCapture) appendOverflow(chunk []byte) bool {
+	spare := 0
+	if last := len(c.overflow) - 1; last >= 0 {
+		spare = cap(c.overflow[last]) - len(c.overflow[last])
+	}
+	newSegments := 0
+	if len(chunk) > spare {
+		newSegments = (len(chunk) - spare + errorOnlyCaptureSegmentBytes - 1) / errorOnlyCaptureSegmentBytes
+	}
+	need := int64(newSegments) * errorOnlyCaptureSegmentBytes
+	if need > 0 && !errorOnlyCaptureMemoryBudget.tryAcquire(need) {
+		return false
+	}
+	c.overflowReserved += need
+	for len(chunk) > 0 {
+		last := len(c.overflow) - 1
+		if last < 0 || len(c.overflow[last]) == cap(c.overflow[last]) {
+			c.overflow = append(c.overflow, make([]byte, 0, errorOnlyCaptureSegmentBytes))
+			last++
+		}
+		segment := c.overflow[last]
+		copied := copy(segment[len(segment):cap(segment)], chunk)
+		c.overflow[last] = segment[:len(segment)+copied]
+		chunk = chunk[copied:]
+	}
+	return true
+}
+
+func (c *deferredRequestBodyCapture) releaseOverflow() {
+	c.overflow = nil
+	errorOnlyCaptureMemoryBudget.release(c.overflowReserved)
+	c.overflowReserved = 0
 }
 
 func attachDeferredRequestBodyCapture(req *http.Request, logger logging.RequestLogger, requestInfo *RequestInfo, loggerEnabled, bodyCaptured bool) *deferredRequestBodyCapture {
@@ -215,35 +286,51 @@ func (c *deferredRequestBodyCapture) Read(payload []byte) (int, error) {
 			c.bytesCaptured += writeLength
 			return n, errRead
 		}
+		// Above the first MiB, keep the body in memory while the shared budget allows it;
+		// spill to disk only when the budget is exhausted.
+		if c.appendOverflow(chunk) {
+			c.bytesCaptured += writeLength
+			return n, errRead
+		}
 		source, errSource := c.factory.NewFileBodySource("request-body")
 		if errSource != nil {
 			c.captureErr = errSource
+			c.releaseOverflow()
 			return n, errRead
 		}
 		file, errPart := source.CreatePart("body")
 		if errPart != nil {
 			_ = source.Cleanup()
 			c.captureErr = errPart
+			c.releaseOverflow()
 			return n, errRead
 		}
 		c.source = source
 		c.file = file
+		buffered := make([][]byte, 0, 1+len(c.overflow))
 		if c.memBuf.Len() > 0 {
-			buffered := c.memBuf.Bytes()
-			writtenBuf, errWriteBuf := c.file.Write(buffered)
+			buffered = append(buffered, c.memBuf.Bytes())
+		}
+		buffered = append(buffered, c.overflow...)
+		for _, part := range buffered {
+			writtenBuf, errWriteBuf := c.file.Write(part)
 			if errWriteBuf != nil {
 				c.captureErr = errWriteBuf
-			} else if writtenBuf != len(buffered) {
+			} else if writtenBuf != len(part) {
 				c.captureErr = io.ErrShortWrite
 			}
-			c.memBuf.Reset()
 			if c.captureErr != nil {
-				if errClose := c.file.Close(); errClose != nil {
-					c.captureErr = fmt.Errorf("%v; close capture file: %w", c.captureErr, errClose)
-				}
-				c.file = nil
-				return n, errRead
+				break
 			}
+		}
+		c.memBuf.Reset()
+		c.releaseOverflow()
+		if c.captureErr != nil {
+			if errClose := c.file.Close(); errClose != nil {
+				c.captureErr = fmt.Errorf("%v; close capture file: %w", c.captureErr, errClose)
+			}
+			c.file = nil
+			return n, errRead
 		}
 	}
 
@@ -309,8 +396,12 @@ func (c *deferredRequestBodyCapture) Bytes() ([]byte, string, error) {
 		return body, c.statusMarker(), nil
 	}
 	var body []byte
-	if c.memBuf.Len() > 0 {
-		body = bytes.Clone(c.memBuf.Bytes())
+	if c.memBuf.Len() > 0 || len(c.overflow) > 0 {
+		body = make([]byte, 0, c.bytesCaptured)
+		body = append(body, c.memBuf.Bytes()...)
+		for _, segment := range c.overflow {
+			body = append(body, segment...)
+		}
 	}
 	return body, c.statusMarker(), nil
 }
@@ -348,6 +439,7 @@ func (c *deferredRequestBodyCapture) Cleanup() {
 		log.WithError(errFinish).Warn("failed to finish deferred request body capture")
 	}
 	c.memBuf.Reset()
+	c.releaseOverflow()
 	if c.source == nil {
 		return
 	}
