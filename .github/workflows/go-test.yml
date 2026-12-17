@@ -32,6 +32,7 @@ jobs:
             ./internal/redisqueue/... ./internal/runtime/executor/... ./internal/config/... \
             ./sdk/auth/... ./internal/cmd/...
           go test ./test/ -run 'TestResetWeightedScheduler'
+          go test ./sdk/cliproxy/ -run 'DPXClaudeExtraModels'
       - name: Build the reset-weighted scheduler plugin (c-shared)
         run: |
           cd examples/plugin/reset-weighted-scheduler/go && go vet . && go build -buildmode=c-shared -o "$RUNNER_TEMP/reset-weighted-scheduler.so" .
