@@ -154,6 +154,9 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 				excluded = entry.ExcludedModels
 			}
 		}
+		if authKind != "apikey" && cfg != nil {
+			models = appendDPXClaudeExtraModels(models, cfg.DPXClaudeExtraModels)
+		}
 	case "codex":
 		if authKind == "apikey" {
 			if entry := resolveConfigCodexKeyForConfig(cfg, a); entry != nil {
@@ -1214,6 +1217,57 @@ func buildGeminiConfigModels(entry *config.GeminiKey) []*ModelInfo {
 		return nil
 	}
 	return buildConfigModels(entry.Models, "google", "gemini", "gemini")
+}
+
+// appendDPXClaudeExtraModels registers a DPX unit's account-only Claude ids (t_4daada69: Mythos on the
+// seats that have it) beside the catalog, so routing finds a provider instead of answering 400
+// "unknown provider for model". Each id copies the newest catalog Claude model's metadata (thinking
+// levels, output ceiling, modalities) with its own id, display name and, when set, context length.
+// An id the catalog already holds, a blank id, or a repeat is skipped; no extras = models unchanged.
+func appendDPXClaudeExtraModels(models []*ModelInfo, extras []config.DPXClaudeExtraModel) []*ModelInfo {
+	if len(extras) == 0 {
+		return models
+	}
+	var template *ModelInfo
+	seen := make(map[string]struct{}, len(models)+len(extras))
+	for _, m := range models {
+		if m == nil {
+			continue
+		}
+		seen[strings.ToLower(m.ID)] = struct{}{}
+		if template == nil || m.Created > template.Created {
+			template = m
+		}
+	}
+	out := models
+	for _, extra := range extras {
+		id := strings.TrimSpace(extra.ID)
+		key := strings.ToLower(id)
+		if id == "" {
+			continue
+		}
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		info := ModelInfo{Object: "model", OwnedBy: "anthropic", Type: "claude"}
+		if template != nil {
+			info = cloneModelInfoForCatalogRoute(template)
+			if template.Thinking != nil {
+				thinking := *template.Thinking
+				thinking.Levels = append([]string(nil), template.Thinking.Levels...)
+				info.Thinking = &thinking
+			}
+		}
+		info.ID = id
+		info.DisplayName = id
+		info.Description = ""
+		if extra.ContextLength > 0 {
+			info.ContextLength = extra.ContextLength
+		}
+		out = append(out, &info)
+	}
+	return out
 }
 
 func buildClaudeConfigModels(entry *config.ClaudeKey) []*ModelInfo {
