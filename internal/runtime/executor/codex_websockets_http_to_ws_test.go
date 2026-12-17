@@ -449,7 +449,7 @@ func TestCodexAutoExecutorHTTPToWebsocketsCrossProtocolOpenAIChat(t *testing.T) 
 			}
 			req := cliproxyexecutor.Request{Model: "gpt-6.3-astra", Payload: doc.Bytes(), Metadata: tc.metadata}
 			exec := NewCodexAutoExecutor(&config.Config{})
-			baseline, _, err := exec.httpExec.cacheHelper(ctx, sdktranslator.FormatOpenAI, "https://example.com/responses", req, []byte("{}"), nil)
+			baseline, _, err := exec.httpExec.cacheHelper(ctx, sdktranslator.FormatOpenAI, "https://example.com/responses", req, cliproxyexecutor.Options{}, []byte("{}"), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
