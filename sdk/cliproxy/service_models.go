@@ -1262,6 +1262,7 @@ func appendDPXClaudeExtraModels(models []*ModelInfo, extras []config.DPXClaudeEx
 		info.ID = id
 		info.DisplayName = id
 		info.Description = ""
+		info.Created = 0 // `auto` ranks by Created: an extra must never outrank the catalog
 		if extra.ContextLength > 0 {
 			info.ContextLength = extra.ContextLength
 		}

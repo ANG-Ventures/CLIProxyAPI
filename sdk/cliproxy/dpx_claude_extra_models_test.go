@@ -61,6 +61,30 @@ func TestAppendDPXClaudeExtraModelsRegistersSeatIDs(t *testing.T) {
 	}
 }
 
+// `auto` (GetFirstAvailableModel) ranks by Created; a cloned template timestamp made it pick a Mythos id.
+func TestAppendDPXClaudeExtraModelsAutoPickUnchanged(t *testing.T) {
+	// Template newest and its id sorts after "claude-mythos": a copied Created would tie it and win on id.
+	base := []*ModelInfo{{ID: "claude-opus-t4d", Type: "claude", Created: 4000000000},
+		{ID: "claude-haiku-t4d", Type: "claude", Created: 1}}
+	reg := registry.GetGlobalRegistry()
+	const client = "t_4daada69-dpx-extra-auto"
+	defer reg.UnregisterClient(client)
+	reg.RegisterClient(client, "claude", base)
+	want, err := reg.GetFirstAvailableModel("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.RegisterClient(client, "claude", appendDPXClaudeExtraModels(base, []config.DPXClaudeExtraModel{
+		{ID: "claude-mythos-5-2", ContextLength: 1000000}, {ID: "claude-mythos-5-1"}}))
+	got, err := reg.GetFirstAvailableModel("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want != "claude-opus-t4d" || got != want {
+		t.Fatalf("auto with extras = %q, without = %q", got, want)
+	}
+}
+
 func TestAppendDPXClaudeExtraModelsNoExtrasIsIdentity(t *testing.T) {
 	base := registry.GetClaudeModels()
 	got := appendDPXClaudeExtraModels(base, nil)
