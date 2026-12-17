@@ -6,7 +6,6 @@ package codex
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -41,62 +40,12 @@ type CodexAuth struct {
 	refreshJournal    RefreshJournal
 }
 
-const codexRefreshResultTTL = 5 * time.Minute
-
-type codexRefreshResult struct {
-	tokenData CodexTokenData
-	expiresAt time.Time
-}
-
-var (
-	codexRefreshGroup   sync.Map // refresh key -> *outerRefreshCall
-	codexRefreshResults sync.Map
-)
+var codexRefreshGroup sync.Map // refresh token -> *outerRefreshCall
 
 type outerRefreshCall struct {
 	done   chan struct{}
 	tokens *CodexTokenData
 	err    error
-}
-
-func codexRefreshKey(refreshToken string) string {
-	sum := sha256.Sum256([]byte(refreshToken))
-	return string(sum[:])
-}
-
-func cachedCodexRefreshResult(key string) *CodexTokenData {
-	value, ok := codexRefreshResults.Load(key)
-	if !ok {
-		return nil
-	}
-	result, ok := value.(codexRefreshResult)
-	if !ok || !result.expiresAt.After(time.Now()) {
-		codexRefreshResults.Delete(key)
-		return nil
-	}
-	tokenData := result.tokenData
-	return &tokenData
-}
-
-func cacheCodexRefreshResult(key string, tokenData *CodexTokenData) {
-	if tokenData == nil {
-		return
-	}
-	result := codexRefreshResult{
-		tokenData: *tokenData,
-		expiresAt: time.Now().Add(codexRefreshResultTTL),
-	}
-	codexRefreshResults.Store(key, result)
-	time.AfterFunc(codexRefreshResultTTL, func() {
-		value, ok := codexRefreshResults.Load(key)
-		if !ok {
-			return
-		}
-		cached, ok := value.(codexRefreshResult)
-		if !ok || !cached.expiresAt.After(time.Now()) {
-			codexRefreshResults.Delete(key)
-		}
-	})
 }
 
 // NewCodexAuth creates a new CodexAuth service instance.
@@ -266,13 +215,9 @@ func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*Co
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	refreshKey := codexRefreshKey(refreshToken)
-	if tokenData := cachedCodexRefreshResult(refreshKey); tokenData != nil {
-		return tokenData, nil
-	}
 
 	call := &outerRefreshCall{done: make(chan struct{})}
-	active, joined := codexRefreshGroup.LoadOrStore(refreshKey, call)
+	active, joined := codexRefreshGroup.LoadOrStore(refreshToken, call)
 	if joined {
 		other := active.(*outerRefreshCall)
 		select {
@@ -285,14 +230,7 @@ func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*Co
 			return other.tokens, other.err
 		}
 	}
-	defer func() { close(call.done); codexRefreshGroup.Delete(refreshKey) }()
-	// A caller can arrive after the original single-flight call returned but
-	// before its rotated token was persisted. Reuse that completed result
-	// instead of presenting the now-stale refresh token upstream again.
-	if tokenData := cachedCodexRefreshResult(refreshKey); tokenData != nil {
-		call.tokens = tokenData
-		return call.tokens, nil
-	}
+	defer func() { close(call.done); codexRefreshGroup.Delete(refreshToken) }()
 	refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshTimeout)
 	defer cancelRefresh()
 	call.err = codexRefreshReadiness(refreshCtx, "Codex")
@@ -300,9 +238,6 @@ func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*Co
 		call.tokens, call.err = journalRefresh(refreshCtx, o.journal(ctx), ClientID, refreshToken, func() (*CodexTokenData, error) {
 			return o.refreshTokensSingleFlight(refreshCtx, refreshToken)
 		}, decodeRefreshReceipt)
-		if call.err == nil {
-			cacheCodexRefreshResult(refreshKey, call.tokens)
-		}
 	}
 	return call.tokens, call.err
 }

@@ -65,10 +65,6 @@ func TestRefreshTokens_UsesIndependentTimeout(t *testing.T) {
 
 func resetCodexRefreshGroupForTest() {
 	codexRefreshGroup.Clear()
-	codexRefreshResults.Range(func(key, _ any) bool {
-		codexRefreshResults.Delete(key)
-		return true
-	})
 	processRefreshJournal.mu.Lock()
 	processRefreshJournal.receipts = nil
 	processRefreshJournal.mu.Unlock()

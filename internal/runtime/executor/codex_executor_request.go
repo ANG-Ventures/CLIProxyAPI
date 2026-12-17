@@ -217,7 +217,8 @@ func codexPromptCacheID(ctx context.Context, from sdktranslator.Format, req clip
 	return "", nil
 }
 
-// codexHTTPPromptCacheID is the fleet prompt-cache resolution for the HTTP path.
+// codexFleetPromptCacheID is the fleet prompt-cache resolution, shared by the HTTP and
+// WebSocket paths (upstream 9a737bfa4 gives both one cache identity).
 // A client that sends its own prompt_cache_key (OpenAI-documented cache routing;
 // FleetReview sends one per (repo, diff) so an ensemble's members land on one upstream
 // machine) keeps it byte for byte. A client that sends none gets the key the manager
@@ -228,7 +229,7 @@ func codexPromptCacheID(ctx context.Context, from sdktranslator.Format, req clip
 // between requests that can actually read each other's cache. A passthrough opt-out
 // yields no fork key; the upstream session fallback then applies as on <BASE>.
 // Every other source format resolves exactly as upstream's codexPromptCacheID.
-func codexHTTPPromptCacheID(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc, headers http.Header) (string, error) {
+func codexFleetPromptCacheID(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc, headers http.Header) (string, error) {
 	if sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) || sourceFormatEqual(from, sdktranslator.FormatOpenAI) {
 		if promptCacheKey := strings.Clone(strings.TrimSpace(ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key").String())); promptCacheKey != "" {
 			return promptCacheKey, nil
@@ -246,7 +247,7 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 	if len(headerSets) > 0 {
 		headers = headerSets[0]
 	}
-	cacheID, errCache := codexHTTPPromptCacheID(ctx, from, req, opts, doc, headers)
+	cacheID, errCache := codexFleetPromptCacheID(ctx, from, req, opts, doc, headers)
 	if errCache != nil {
 		return nil, nil, errCache
 	}

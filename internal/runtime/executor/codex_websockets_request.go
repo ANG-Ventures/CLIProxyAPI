@@ -47,14 +47,14 @@ func applyCodexPromptCacheHeadersWithContext(ctx context.Context, from sdktransl
 		return rawJSON, headers, nil
 	}
 	doc := ojson.NewDoc(rawJSON)
-	headers, changed, err := applyCodexPromptCacheHeadersWithContextDoc(ctx, from, req, doc, headerSets...)
+	headers, changed, err := applyCodexPromptCacheHeadersWithContextDoc(ctx, from, req, cliproxyexecutor.Options{}, doc, headerSets...)
 	if err != nil || !changed {
 		return rawJSON, headers, err
 	}
 	return doc.Bytes(), headers, nil
 }
 
-func applyCodexPromptCacheHeadersWithContextDoc(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, doc *ojson.Doc, headerSets ...http.Header) (http.Header, bool, error) {
+func applyCodexPromptCacheHeadersWithContextDoc(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc, headerSets ...http.Header) (http.Header, bool, error) {
 	headers := http.Header{}
 	if doc == nil || doc.Len() == 0 {
 		return headers, false, nil
@@ -64,7 +64,7 @@ func applyCodexPromptCacheHeadersWithContextDoc(ctx context.Context, from sdktra
 	if len(headerSets) > 0 {
 		requestHeaders = headerSets[0]
 	}
-	cacheID, errCache := codexPromptCacheID(ctx, from, req, doc, requestHeaders)
+	cacheID, errCache := codexFleetPromptCacheID(ctx, from, req, opts, doc, requestHeaders)
 	if errCache != nil {
 		return nil, false, errCache
 	}
