@@ -83,6 +83,13 @@ func shouldPreserveFullCodexOpenAIInclude(ctx context.Context, auth *cliproxyaut
 	return !helps.IsChatGPTCodexBackendBaseURL(baseURL)
 }
 
+// shouldNormalizeCodexInputAudioToDataURL reports whether the target Codex
+// upstream is the ChatGPT Codex backend, which expects input_audio content
+// parts to use a sibling audio_url data URL instead of a nested input_audio object.
+func shouldNormalizeCodexInputAudioToDataURL(ctx context.Context, auth *cliproxyauth.Auth, baseURL string, headers http.Header) bool {
+	return !shouldPreserveFullCodexOpenAIInclude(ctx, auth, baseURL, headers)
+}
+
 // normalizeCodexOutputBudgetDoc raises small positive integer output budgets to the
 // Codex minimum. It judges the translated payload (max_output_tokens) rather than the
 // client payload so every source format and budget field (max_tokens,
@@ -109,15 +116,16 @@ func (e *CodexExecutor) PrepareRequest(req *http.Request, auth *cliproxyauth.Aut
 	if req == nil {
 		return nil
 	}
-	apiKey, _ := codexCredsForRequest(req.Context(), auth, req.Header)
-	if codexUseSIWCForRequest(req.Context(), auth, req.Header) && req.URL != nil && req.URL.Scheme == "https" &&
+	reqCtx := e.withCodexExtraUserAgents(req.Context())
+	apiKey, _ := codexCredsForRequest(reqCtx, auth, req.Header)
+	if codexUseSIWCForRequest(reqCtx, auth, req.Header) && req.URL != nil && req.URL.Scheme == "https" &&
 		req.URL.Host == "chatgpt.com" && req.URL.Path == "/backend-api/codex/alpha/search" {
 		// ChatGPT Alpha Search requires the original OAuth partition, not SIWC.
 		apiKey, _ = auth.Metadata["access_token"].(string)
 		if strings.TrimSpace(apiKey) == "" {
 			return statusErr{code: http.StatusUnauthorized, msg: "codex executor: original OAuth access_token is required for ChatGPT Alpha Search"}
 		}
-	} else if errSIWC := ensureCodexSIWCCredentialsForRequest(req.Context(), auth, apiKey, req.Header); errSIWC != nil {
+	} else if errSIWC := ensureCodexSIWCCredentialsForRequest(reqCtx, auth, apiKey, req.Header); errSIWC != nil {
 		return errSIWC
 	}
 	if strings.TrimSpace(apiKey) != "" {
@@ -142,6 +150,7 @@ func (e *CodexExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Auth
 	if ctx == nil {
 		ctx = req.Context()
 	}
+	ctx = e.withCodexExtraUserAgents(ctx)
 	httpReq := req.WithContext(ctx)
 	if err := e.PrepareRequest(httpReq, auth); err != nil {
 		return nil, err
@@ -155,12 +164,24 @@ func (e *CodexExecutor) cacheHelper(ctx context.Context, from sdktranslator.Form
 	return e.cacheHelperDoc(ctx, from, url, req, opts, doc, auth, headerSets...)
 }
 
-func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc, auth *cliproxyauth.Auth, headerSets ...http.Header) (*http.Request, []byte, error) {
-	var headers http.Header
-	if len(headerSets) > 0 {
-		headers = headerSets[0]
+// Converted HTTP requests must not turn generate:false into a WebSocket warmup.
+func normalizeCodexHTTPOptionsDoc(doc *ojson.Doc, stream bool) {
+	_ = doc.Delete("generate")
+	_ = doc.Delete("prompt_cache_retention")
+	_ = doc.Delete("safety_identifier")
+	if stream {
+		if delivery := doc.Get("stream_options.reasoning_summary_delivery"); delivery.Exists() {
+			value := delivery.Value()
+			_ = doc.Delete("stream_options")
+			_ = doc.Set("stream_options.reasoning_summary_delivery", value)
+			return
+		}
 	}
-	var cache helps.CodexCache
+	_ = doc.Delete("stream_options")
+}
+
+func codexPromptCacheID(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, doc *ojson.Doc, headers http.Header) (string, error) {
+	isChat := sourceFormatEqual(from, sdktranslator.FormatOpenAI)
 	if sourceFormatEqual(from, sdktranslator.FormatClaude) {
 		modelName := ""
 		if doc != nil {
@@ -171,33 +192,66 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 		}
 		cached, ok, errCache := helps.ClaudeCodePromptCache(ctx, modelName, req.Payload, headers)
 		if errCache != nil {
-			return nil, nil, errCache
+			return "", errCache
 		}
-		if ok {
-			cache = cached
+		if ok && cached.ID != "" {
+			return cached.ID, nil
 		}
-	} else if sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) || sourceFormatEqual(from, sdktranslator.FormatOpenAI) {
-		// A client that sends its own prompt_cache_key (OpenAI-documented cache routing;
-		// FleetReview sends one per (repo, diff) so an ensemble's members land on one upstream
-		// machine) keeps it byte for byte. A client that sends none gets the key the manager
-		// DERIVED from the request's stable prefix (model + system + tools + first user message
-		// head; sdk/cliproxy/executor/prompt_cache_key.go). The earlier per-API-key UUID default
-		// collapsed EVERY request of a key onto one upstream routing key, which OpenAI overflows
-		// past ~15 rpm (measured 2026-09-27 16:02Z at ~20 rpm); a prefix hash shares a key only
-		// between requests that can actually read each other's cache. A passthrough opt-out
-		// yields no fork key; the upstream session fallback below then applies as on <BASE>.
-		if promptCacheKey := strings.Clone(strings.TrimSpace(ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key").String())); promptCacheKey != "" {
-			cache.ID = promptCacheKey
-		} else {
-			cache.ID = resolvedPromptCacheKey(ctx, opts, "codex")
+	} else if isChat || sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) {
+		key := ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key").String()
+		if isChat {
+			key = strings.TrimSpace(key)
+		}
+		if key != "" {
+			return strings.Clone(key), nil
 		}
 	}
-	if cache.ID == "" {
-		cache.ID = helps.ProviderSessionUUID("codex", req.Metadata)
+	if sessionID := helps.ProviderSessionUUID("codex", req.Metadata); sessionID != "" {
+		return sessionID, nil
 	}
+	if isChat {
+		if apiKey := strings.TrimSpace(helps.APIKeyFromContext(ctx)); apiKey != "" {
+			return uuid.NewSHA1(uuid.NameSpaceOID, []byte("cli-proxy-api:codex:prompt-cache:"+apiKey)).String(), nil
+		}
+	}
+	return "", nil
+}
 
-	if cache.ID != "" {
-		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", cache.ID)
+// codexHTTPPromptCacheID is the fleet prompt-cache resolution for the HTTP path.
+// A client that sends its own prompt_cache_key (OpenAI-documented cache routing;
+// FleetReview sends one per (repo, diff) so an ensemble's members land on one upstream
+// machine) keeps it byte for byte. A client that sends none gets the key the manager
+// DERIVED from the request's stable prefix (model + system + tools + first user message
+// head; sdk/cliproxy/executor/prompt_cache_key.go). The earlier per-API-key UUID default
+// collapsed EVERY request of a key onto one upstream routing key, which OpenAI overflows
+// past ~15 rpm (measured 2026-09-27 16:02Z at ~20 rpm); a prefix hash shares a key only
+// between requests that can actually read each other's cache. A passthrough opt-out
+// yields no fork key; the upstream session fallback then applies as on <BASE>.
+// Every other source format resolves exactly as upstream's codexPromptCacheID.
+func codexHTTPPromptCacheID(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc, headers http.Header) (string, error) {
+	if sourceFormatEqual(from, sdktranslator.FormatOpenAIResponse) || sourceFormatEqual(from, sdktranslator.FormatOpenAI) {
+		if promptCacheKey := strings.Clone(strings.TrimSpace(ojson.GetBytesNoCopy(req.Payload, "prompt_cache_key").String())); promptCacheKey != "" {
+			return promptCacheKey, nil
+		}
+		if promptCacheKey := resolvedPromptCacheKey(ctx, opts, "codex"); promptCacheKey != "" {
+			return promptCacheKey, nil
+		}
+		return helps.ProviderSessionUUID("codex", req.Metadata), nil
+	}
+	return codexPromptCacheID(ctx, from, req, doc, headers)
+}
+
+func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.Format, url string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc, auth *cliproxyauth.Auth, headerSets ...http.Header) (*http.Request, []byte, error) {
+	var headers http.Header
+	if len(headerSets) > 0 {
+		headers = headerSets[0]
+	}
+	cacheID, errCache := codexHTTPPromptCacheID(ctx, from, req, opts, doc, headers)
+	if errCache != nil {
+		return nil, nil, errCache
+	}
+	if cacheID != "" {
+		helps.SetStringIfDifferentDoc(doc, "prompt_cache_key", cacheID)
 	}
 	helps.SanitizeCodexInputItemIDsDoc(doc)
 	helps.FinalizePayloadDoc(ctx, doc)
@@ -236,8 +290,8 @@ func (e *CodexExecutor) cacheHelperDoc(ctx context.Context, from sdktranslator.F
 	if httpReq.Header.Get("Accept-Encoding") == "" {
 		httpReq.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 	}
-	if cache.ID != "" {
-		httpReq.Header.Set("Session-Id", cache.ID)
+	if cacheID != "" {
+		httpReq.Header.Set("Session-Id", cacheID)
 	}
 	return httpReq, rawJSON, nil
 }
@@ -352,7 +406,9 @@ func doCodexRequest(client *http.Client, req *http.Request, upstreamBody []byte,
 	}
 	plainReq.Header = req.Header.Clone()
 	plainReq.Header.Del("Content-Encoding")
-	prepareHeaders(plainReq)
+	if prepareHeaders != nil {
+		prepareHeaders(plainReq)
+	}
 	alignCodexContentEncoding(plainReq)
 	resp, errDo = client.Do(plainReq)
 	if errDo != nil {
@@ -860,16 +916,17 @@ func ensureImageGenerationToolDoc(doc *ojson.Doc, baseModel string, auth *clipro
 		return false
 	}
 	modelName := strings.TrimSpace(thinking.ParseSuffix(baseModel).ModelName)
+	docModelName := strings.TrimSpace(thinking.ParseSuffix(doc.Get("model").String()).ModelName)
 	if modelName == "" {
-		modelName = strings.TrimSpace(thinking.ParseSuffix(doc.Get("model").String()).ModelName)
+		modelName = docModelName
+	}
+	if helps.CodexModelSkipsAutoImageGeneration(modelName) || (docModelName != "" && docModelName != modelName && helps.CodexModelSkipsAutoImageGeneration(docModelName)) {
+		return false
 	}
 	if isCodexResponsesLiteRequestForAuthDoc(doc, modelName, auth, headers) {
 		return false
 	}
 	if isCodexResponsesLiteModel(modelName) && codexRequestHasReasoningForHostedImageDoc(doc, baseModel) {
-		return false
-	}
-	if strings.HasSuffix(strings.ToLower(modelName), "spark") {
 		return false
 	}
 	return appendImageGenerationToolDoc(doc)

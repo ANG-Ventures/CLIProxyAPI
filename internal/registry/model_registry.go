@@ -132,16 +132,14 @@ func (m *ModelInfo) UnmarshalJSON(data []byte) error {
 	type modelInfoAlias ModelInfo
 	aux := struct {
 		*modelInfoAlias
-		SupportsDecisions          bool                `json:"supports_decisions"`
-		NativeCapabilities         *NativeCapabilities `json:"native_capabilities"`
-		SupportConfigurationUpdate bool                `json:"support_configuration_update"`
+		SupportsDecisions  bool                `json:"supports_decisions"`
+		NativeCapabilities *NativeCapabilities `json:"native_capabilities"`
 	}{modelInfoAlias: (*modelInfoAlias)(m)}
 	if errUnmarshal := json.Unmarshal(data, &aux); errUnmarshal != nil {
 		return errUnmarshal
 	}
 	m.SupportsDecisions = aux.SupportsDecisions
 	m.NativeCapabilities = aux.NativeCapabilities
-	m.SupportConfigurationUpdate = aux.SupportConfigurationUpdate
 	return nil
 }
 
@@ -167,6 +165,8 @@ type ThinkingSupport struct {
 	// Levels defines discrete reasoning effort levels (e.g., "low", "medium", "high").
 	// When set, the model uses level-based reasoning instead of token budgets.
 	Levels []string `json:"levels,omitempty" yaml:"levels,omitempty"`
+	// Modes declares client work modes, not ordered reasoning effort levels.
+	Modes []string `json:"modes,omitempty" yaml:"modes,omitempty"`
 }
 
 // ModelRegistration tracks a model's availability
@@ -324,7 +324,12 @@ func LookupModelInfo(modelID string, provider ...string) *ModelInfo {
 			return cloneModelInfo(info)
 		}
 	}
-	return lookupStaticModelInfo(modelID, nil)
+	info := lookupStaticModelInfo(modelID, nil)
+	if p != "" && info != nil {
+		// Shared model metadata cannot grant another provider's Responses capability.
+		info.SupportConfigurationUpdate = false
+	}
+	return info
 }
 
 // NativeCapabilityRoute describes one registered route to a public model.
@@ -369,7 +374,7 @@ func responsesWebSearchProviderPathSupport(provider string) *bool {
 	switch provider {
 	case "codex", "xai", "claude", "antigravity":
 		return boolPointer(true)
-	case "openai", "openai-compatibility", "gemini", "aistudio", "vertex", "kimi", "kimi-ai", "kimi.ai", "kimi.com", "interactions", "gemini-interactions":
+	case "openai", "openai-compatibility", "gemini", "aistudio", "vertex", "kimi", "kimi-ai", "kimi.ai", "kimi.com", "interactions", "gemini-interactions", "google-ultra":
 		return boolPointer(false)
 	default:
 		if strings.HasPrefix(provider, "openai-compatible-") {
@@ -500,13 +505,21 @@ func (r *ModelRegistry) RegisterClient(clientID, clientProvider string, models [
 // mutex. publish must be fast and must not call back into the registry or
 // block. The returned value reports whether the registration was applied.
 func (r *ModelRegistry) RegisterClientIfEpochCurrent(clientID, clientProvider string, expectedEpoch uint64, models []*ModelInfo, publish func() bool) bool {
+	return r.RegisterClientIfEpochCurrentWithCandidates(clientID, clientProvider, expectedEpoch, models, nil, publish)
+}
+
+// RegisterClientIfEpochCurrentWithCandidates registers a client's routable models and
+// records its pre-exclusion native model candidates for management discovery only if its
+// registration epoch still equals expectedEpoch and publish is non-nil. Passing empty models
+// with non-empty candidates unregisters routable models while retaining candidates.
+func (r *ModelRegistry) RegisterClientIfEpochCurrentWithCandidates(clientID, clientProvider string, expectedEpoch uint64, models, candidates []*ModelInfo, publish func() bool) bool {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
 	if r.clientEpochs[clientID] != expectedEpoch || publish == nil || !publish() {
 		return false
 	}
 	r.registerClientLocked(clientID, clientProvider, models, false)
-	r.setClientModelCandidatesLocked(clientID, clientProvider, nil)
+	r.setClientModelCandidatesLocked(clientID, clientProvider, candidates)
 	return true
 }
 
@@ -986,9 +999,8 @@ func cloneModelInfo(model *ModelInfo) *ModelInfo {
 	}
 	if model.Thinking != nil {
 		copyThinking := *model.Thinking
-		if len(model.Thinking.Levels) > 0 {
-			copyThinking.Levels = append([]string(nil), model.Thinking.Levels...)
-		}
+		copyThinking.Levels = slices.Clone(model.Thinking.Levels)
+		copyThinking.Modes = slices.Clone(model.Thinking.Modes)
 		copyModel.Thinking = &copyThinking
 	}
 	if model.Config != nil {

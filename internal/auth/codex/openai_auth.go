@@ -21,7 +21,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
-	"golang.org/x/sync/singleflight"
 )
 
 // OAuth configuration constants for OpenAI Codex
@@ -50,9 +49,15 @@ type codexRefreshResult struct {
 }
 
 var (
-	codexRefreshGroup   singleflight.Group
+	codexRefreshGroup   sync.Map // refresh key -> *outerRefreshCall
 	codexRefreshResults sync.Map
 )
+
+type outerRefreshCall struct {
+	done   chan struct{}
+	tokens *CodexTokenData
+	err    error
+}
 
 func codexRefreshKey(refreshToken string) string {
 	sum := sha256.Sum256([]byte(refreshToken))
@@ -266,34 +271,40 @@ func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*Co
 		return tokenData, nil
 	}
 
-	result, err, _ := codexRefreshGroup.Do(refreshKey, func() (interface{}, error) {
-		// A caller can arrive after the original single-flight call returned but
-		// before its rotated token was persisted. Reuse that completed result
-		// instead of presenting the now-stale refresh token upstream again.
-		if tokenData := cachedCodexRefreshResult(refreshKey); tokenData != nil {
-			return tokenData, nil
+	call := &outerRefreshCall{done: make(chan struct{})}
+	active, joined := codexRefreshGroup.LoadOrStore(refreshKey, call)
+	if joined {
+		other := active.(*outerRefreshCall)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-other.done:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return other.tokens, other.err
 		}
-		refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshTimeout)
-		defer cancelRefresh()
-		if errReadiness := codexRefreshReadiness(refreshCtx, "Codex"); errReadiness != nil {
-			return nil, errReadiness
-		}
-		tokenData, errRefresh := journalRefresh(refreshCtx, o.journal(ctx), ClientID, refreshToken, func() (*CodexTokenData, error) {
+	}
+	defer func() { close(call.done); codexRefreshGroup.Delete(refreshKey) }()
+	// A caller can arrive after the original single-flight call returned but
+	// before its rotated token was persisted. Reuse that completed result
+	// instead of presenting the now-stale refresh token upstream again.
+	if tokenData := cachedCodexRefreshResult(refreshKey); tokenData != nil {
+		call.tokens = tokenData
+		return call.tokens, nil
+	}
+	refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshTimeout)
+	defer cancelRefresh()
+	call.err = codexRefreshReadiness(refreshCtx, "Codex")
+	if call.err == nil {
+		call.tokens, call.err = journalRefresh(refreshCtx, o.journal(ctx), ClientID, refreshToken, func() (*CodexTokenData, error) {
 			return o.refreshTokensSingleFlight(refreshCtx, refreshToken)
 		}, decodeRefreshReceipt)
-		if errRefresh == nil {
-			cacheCodexRefreshResult(refreshKey, tokenData)
+		if call.err == nil {
+			cacheCodexRefreshResult(refreshKey, call.tokens)
 		}
-		return tokenData, errRefresh
-	})
-	if err != nil {
-		return nil, err
 	}
-	tokenData, ok := result.(*CodexTokenData)
-	if !ok || tokenData == nil {
-		return nil, fmt.Errorf("token refresh failed: invalid single-flight result")
-	}
-	return tokenData, nil
+	return call.tokens, call.err
 }
 
 func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken string) (*CodexTokenData, error) {
@@ -485,3 +496,6 @@ func (o *CodexAuth) UpdateTokenStorage(storage *CodexTokenStorage, tokenData *Co
 	}
 	storage.PlanType = planType
 }
+
+// SetHTTPClient supplies the host credential transport for grant exchanges.
+func (o *CodexAuth) SetHTTPClient(client *http.Client) { o.httpClient = client }

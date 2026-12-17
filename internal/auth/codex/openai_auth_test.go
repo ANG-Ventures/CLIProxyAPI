@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	"golang.org/x/sync/singleflight"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -65,7 +64,7 @@ func TestRefreshTokens_UsesIndependentTimeout(t *testing.T) {
 }
 
 func resetCodexRefreshGroupForTest() {
-	codexRefreshGroup = singleflight.Group{}
+	codexRefreshGroup.Clear()
 	codexRefreshResults.Range(func(key, _ any) bool {
 		codexRefreshResults.Delete(key)
 		return true
