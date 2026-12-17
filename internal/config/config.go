@@ -164,6 +164,9 @@ type Config struct {
 	// Kimi configures the identity headers of Kimi upstream requests.
 	Kimi KimiConfig `yaml:"kimi" json:"kimi"`
 
+	// GoogleUltra configures provider-wide Google AI Ultra OAuth credentials and client attribution.
+	GoogleUltra GoogleUltraConfig `yaml:"google-ultra" json:"google-ultra"`
+
 	// GeminiKey defines Gemini API key configurations with optional routing overrides.
 	GeminiKey []GeminiKey `yaml:"gemini-api-key" json:"gemini-api-key"`
 
@@ -181,6 +184,9 @@ type Config struct {
 
 	// XAI configures provider-wide xAI request behavior.
 	XAI XAIConfig `yaml:"xai" json:"xai"`
+
+	// Meta configures provider-wide Meta (Muse Code) request behavior.
+	Meta MetaConfig `yaml:"meta" json:"meta"`
 
 	// Codex configures provider-wide Codex request behavior.
 	Codex CodexConfig `yaml:"codex" json:"codex"`

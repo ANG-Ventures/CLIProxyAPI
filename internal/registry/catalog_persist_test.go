@@ -81,7 +81,7 @@ func restoreEmbeddedCatalog(t *testing.T) {
 		modelsCatalogStore.data = old
 		modelsCatalogStore.mu.Unlock()
 	})
-	if errLoad := loadModelsFromBytes(embeddedModelsJSON, "embed"); errLoad != nil {
+	if _, errLoad := publishCatalogBytes(embeddedModelsJSON); errLoad != nil {
 		t.Fatal(errLoad)
 	}
 }
@@ -129,7 +129,7 @@ func TestCatalogRestartLoadsSavedCopyWhenSourceUnreachable(t *testing.T) {
 	}
 
 	// Restart: the process comes back on the embed and DNS is down.
-	if errLoad := loadModelsFromBytes(embeddedModelsJSON, "embed"); errLoad != nil {
+	if _, errLoad := publishCatalogBytes(embeddedModelsJSON); errLoad != nil {
 		t.Fatal(errLoad)
 	}
 	second := &catalogUpdater{
@@ -248,7 +248,7 @@ func TestCatalogDefaultSourceSavedAndRestored(t *testing.T) {
 	server.Close()
 
 	// Restart: back on the embed, the default URLs unreachable.
-	if errLoad := loadModelsFromBytes(embeddedModelsJSON, "embed"); errLoad != nil {
+	if _, errLoad := publishCatalogBytes(embeddedModelsJSON); errLoad != nil {
 		t.Fatal(errLoad)
 	}
 	second := &catalogUpdater{
