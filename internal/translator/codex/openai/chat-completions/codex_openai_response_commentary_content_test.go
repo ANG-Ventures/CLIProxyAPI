@@ -214,3 +214,35 @@ func TestCommentaryContentOptIn_ReasoningSummaryNeverContent(t *testing.T) {
 		t.Fatalf("stream reasoning_content = %q, want the reasoning only", streamReasoning)
 	}
 }
+
+// Finding 40997af6012f: an unkeyed commentary item followed by a keyed
+// final_answer done for a different item. Matching must use the item's own
+// phase, so the opt-in never attaches the answer to the introduction.
+var unkeyedCommentaryThenKeyedFinalDone = [][]byte{
+	[]byte(`data: {"type":"response.created","response":{"id":"r5","model":"gpt-5.4"}}`),
+	[]byte(`data: {"type":"response.output_item.added","item":{"type":"message","role":"assistant","phase":"commentary"}}`),
+	[]byte(`data: {"type":"response.output_text.delta","delta":"Checking now."}`),
+	[]byte(`data: {"type":"response.output_item.done","output_index":1,"item":{"id":"msg_2","type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Final answer."}]}}`),
+	[]byte(`data: {"type":"response.completed","response":{"id":"r5","status":"completed"}}`),
+}
+
+func TestCommentaryContentOptIn_KeyedFinalDoneNotMatchedToUnkeyedCommentary(t *testing.T) {
+	t.Run("with_header_both_texts_are_content_in_order", func(t *testing.T) {
+		content, reasoning, _ := collectCommentaryStream(commentaryContentCtx(true), unkeyedCommentaryThenKeyedFinalDone)
+		if want := "Checking now.\n\nFinal answer."; content != want {
+			t.Fatalf("content = %q, want %q", content, want)
+		}
+		if reasoning != "" {
+			t.Fatalf("reasoning_content = %q, want empty", reasoning)
+		}
+	})
+	t.Run("without_header_control", func(t *testing.T) {
+		content, reasoning, _ := collectCommentaryStream(commentaryContentCtx(false), unkeyedCommentaryThenKeyedFinalDone)
+		if content != "Final answer." {
+			t.Fatalf("content = %q, want %q", content, "Final answer.")
+		}
+		if reasoning != "Checking now." {
+			t.Fatalf("reasoning_content = %q, want %q", reasoning, "Checking now.")
+		}
+	})
+}
