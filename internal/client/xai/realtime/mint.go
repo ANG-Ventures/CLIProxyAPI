@@ -163,6 +163,14 @@ func oauthOnly(a *auth.Auth) error {
 	if a.Attributes != nil && strings.TrimSpace(a.Attributes["api_key"]) != "" {
 		return fmt.Errorf("seat carries an API key")
 	}
+	// the xai executor applies the seat's custom headers AFTER the OAuth bearer, so one of these would replace it
+	for k := range a.Attributes {
+		if name, ok := strings.CutPrefix(k, "header:"); ok {
+			if n := strings.TrimSpace(name); strings.EqualFold(n, "Authorization") || strings.EqualFold(n, "x-api-key") {
+				return fmt.Errorf("seat sets a custom %s header", n)
+			}
+		}
+	}
 	if a.Metadata == nil {
 		return fmt.Errorf("seat has no OAuth token")
 	}
@@ -225,8 +233,44 @@ func (m *Minter) mint(c *gin.Context, model string, ttl int64) {
 		return
 	}
 	log.Infof("xai realtime mint: seat %s model %s ttl %ds status %d refreshed=%t %d ms", seat.ID, model, ttl, status, refreshed, ms)
+	// the request logger captures what c.Data writes; give it a copy with the secret blanked (caller gets the real body)
+	c.Set(responseBodyOverrideContextKey, redactSecret(body))
 	c.Header("Cache-Control", "no-store")
 	c.Data(status, "application/json", body)
+}
+
+// responseBodyOverrideContextKey is the request logger's response-body override (internal/api/middleware).
+const responseBodyOverrideContextKey = "RESPONSE_BODY_OVERRIDE"
+
+const redactedValue = "[redacted]"
+
+// redactSecret returns the mint response with every "value" field (top level and client_secret.value) blanked.
+// A body that is not a JSON object is replaced whole: the log never gets bytes this function cannot vouch for.
+func redactSecret(body []byte) []byte {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) != nil || top == nil {
+		return []byte(`{"redacted":"xai realtime mint response withheld from the request log"}`)
+	}
+	blank, _ := json.Marshal(redactedValue)
+	if _, ok := top["value"]; ok {
+		top["value"] = blank
+	}
+	if raw, ok := top["client_secret"]; ok {
+		var inner map[string]json.RawMessage
+		if json.Unmarshal(raw, &inner) == nil && inner != nil {
+			if _, ok := inner["value"]; ok {
+				inner["value"] = blank
+				top["client_secret"], _ = json.Marshal(inner)
+			}
+		} else {
+			top["client_secret"] = blank
+		}
+	}
+	out, err := json.Marshal(top)
+	if err != nil {
+		return []byte(`{"redacted":"xai realtime mint response withheld from the request log"}`)
+	}
+	return out
 }
 
 func (m *Minter) post(ctx context.Context, seat *auth.Auth, payload []byte) (int, []byte, error) {

@@ -6,12 +6,16 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/api/middleware"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
@@ -217,5 +221,95 @@ func TestUpstreamRefusalIsPassedThroughAfterOneRetry(t *testing.T) {
 	}
 	if r.up.calls > 2 {
 		t.Fatalf("upstream called %d times; at most one retry", r.up.calls)
+	}
+}
+
+func TestCustomAuthHeaderSeatIsRefused(t *testing.T) {
+	// the executor applies header:* attributes after the OAuth bearer, so either would replace it on the wire
+	for _, name := range []string{"Authorization", "authorization", "X-Api-Key"} {
+		seat := oauthSeat("xai-alex.json", "alex@example.com")
+		seat.Attributes = map[string]string{"header:" + name: "Bearer metered-test-key", "header:X-Other": "ok"}
+		r := newRig(t, "alex@example.com", seat)
+		rec := r.post(t, grokBody)
+		if rec.Code != http.StatusForbidden || r.up.calls != 0 {
+			t.Fatalf("%s: code=%d calls=%d auths=%v", name, rec.Code, r.up.calls, r.up.auths)
+		}
+	}
+	// any other custom header is left alone and the seat still mints with its OAuth bearer
+	seat := oauthSeat("xai-alex.json", "alex@example.com")
+	seat.Attributes = map[string]string{"header:X-Other": "ok"}
+	r := newRig(t, "alex@example.com", seat)
+	if rec := r.post(t, grokBody); rec.Code != http.StatusOK || r.up.auths[0] != "Bearer oauth-xai-alex.json" {
+		t.Fatalf("other header: code=%d auths=%v", rec.Code, r.up.auths)
+	}
+}
+
+func TestMintedSecretStaysOutOfRequestLog(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cfg := &config.Config{}
+	cfg.XAI.RealtimeMintAuth = "alex@example.com"
+	manager := auth.NewManager(nil, nil, nil)
+	manager.RegisterExecutor(executor.NewXAIExecutor(cfg))
+	if _, err := manager.Register(context.Background(), oauthSeat("xai-alex.json", "alex@example.com")); err != nil {
+		t.Fatal(err)
+	}
+	up := &upstream{}
+	srv := httptest.NewServer(http.HandlerFunc(up.handler))
+	t.Cleanup(srv.Close)
+	m := NewMinter(manager, func() *config.Config { return cfg })
+	m.upstreamURL = srv.URL + "/v1/realtime/client_secrets"
+
+	logsDir := t.TempDir()
+	router := gin.New()
+	router.Use(middleware.RequestLoggingMiddleware(logging.NewFileRequestLogger(true, logsDir, "", 10)))
+	router.POST("/v1/realtime/client_secrets", m.Dispatch(func(c *gin.Context) { c.Status(http.StatusTeapot) }))
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/realtime/client_secrets", strings.NewReader(grokBody))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"xai-secret-test"`) {
+		t.Fatalf("caller must still get the secret: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	entries, err := os.ReadDir(logsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged []byte
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".log") {
+			continue
+		}
+		b, errRead := os.ReadFile(filepath.Join(logsDir, e.Name()))
+		if errRead != nil {
+			t.Fatal(errRead)
+		}
+		logged = append(logged, b...)
+	}
+	if len(logged) == 0 {
+		t.Fatalf("no request log written in %s (entries %v)", logsDir, entries)
+	}
+	if strings.Contains(string(logged), "xai-secret-test") {
+		t.Fatalf("minted secret reached the request log:\n%s", logged)
+	}
+	if !strings.Contains(string(logged), redactedValue) {
+		t.Fatalf("request log lacks the redacted response:\n%s", logged)
+	}
+}
+
+func TestRedactSecret(t *testing.T) {
+	cases := [][2]string{
+		{`{"value":"s1","expires_at":5}`, `{"expires_at":5,"value":"[redacted]"}`},
+		{`{"client_secret":{"value":"s2","expires_at":5}}`, `{"client_secret":{"expires_at":5,"value":"[redacted]"}}`},
+		{`{"error":"denied"}`, `{"error":"denied"}`},
+		{`not json s3`, `{"redacted":"xai realtime mint response withheld from the request log"}`},
+		{`{"client_secret":"s4"}`, `{"client_secret":"[redacted]"}`},
+	}
+	for _, tc := range cases {
+		in, want := tc[0], tc[1]
+		if got := string(redactSecret([]byte(in))); got != want {
+			t.Fatalf("redactSecret(%s) = %s, want %s", in, got, want)
+		}
 	}
 }
