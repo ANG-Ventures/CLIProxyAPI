@@ -245,6 +245,16 @@ func TestCustomAuthHeaderSeatIsRefused(t *testing.T) {
 }
 
 func TestMintedSecretStaysOutOfRequestLog(t *testing.T) {
+	assertSecretNotLogged(t, grokBody)
+}
+
+// A "stream": true hint in the request must not send the mint answer down the logger's streaming path.
+func TestMintedSecretStaysOutOfRequestLogWithStreamHint(t *testing.T) {
+	assertSecretNotLogged(t, `{"model":"grok-voice-3.0","stream":true}`)
+}
+
+func assertSecretNotLogged(t *testing.T, body string) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	cfg := &config.Config{}
 	cfg.XAI.RealtimeMintAuth = "alex@example.com"
@@ -264,7 +274,7 @@ func TestMintedSecretStaysOutOfRequestLog(t *testing.T) {
 	router.Use(middleware.RequestLoggingMiddleware(logging.NewFileRequestLogger(true, logsDir, "", 10)))
 	router.POST("/v1/realtime/client_secrets", m.Dispatch(func(c *gin.Context) { c.Status(http.StatusTeapot) }))
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/realtime/client_secrets", strings.NewReader(grokBody))
+	req := httptest.NewRequest(http.MethodPost, "/v1/realtime/client_secrets", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
