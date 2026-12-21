@@ -182,6 +182,9 @@ func oauthOnly(a *auth.Auth) error {
 
 func (m *Minter) mint(c *gin.Context, model string, ttl int64) {
 	start := time.Now()
+	// set before any status is written: with no Content-Type the request logger infers streaming from a
+	// "stream": true in the request body and logs chunks, where the secret redaction below is never read
+	c.Header("Content-Type", "application/json")
 	if m == nil || m.authManager == nil {
 		writeError(c, http.StatusServiceUnavailable, "xai realtime mint unavailable", "server_error", "xai_realtime_mint_unavailable")
 		return
