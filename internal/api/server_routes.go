@@ -20,6 +20,7 @@ import (
 	codexmodels "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/models"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/client/grokbuild"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/client/musecode"
+	xairealtime "github.com/router-for-me/CLIProxyAPI/v8/internal/client/xai/realtime"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/home"
@@ -109,7 +110,9 @@ func (s *Server) setupRoutes() {
 	s.engine.POST("/v1/realtime", realtimeAuth, s.codexLiveHandler.Handle)
 	s.engine.POST("/v1/realtime/calls", realtimeAuth, s.codexLiveHandler.Handle)
 	s.engine.GET("/v1/realtime/calls/:call_id", realtimeAuth, s.codexLiveHandler.HandleSideband)
-	s.engine.POST("/v1/realtime/client_secrets", standardAuth, s.codexLiveHandler.CreateClientSecret)
+	// grok-voice-* models mint an xAI client secret from the pinned OAuth seat (t_477d617a); the rest is Codex live.
+	xaiRealtimeMint := xairealtime.NewMinter(s.handlers.AuthManager, s.getConfig)
+	s.engine.POST("/v1/realtime/client_secrets", standardAuth, xaiRealtimeMint.Dispatch(s.codexLiveHandler.CreateClientSecret))
 	s.engine.POST("/v1/realtime/sessions", standardAuth, s.codexLiveHandler.CreateLegacySession)
 	s.engine.POST("/v1/realtime/transcription_sessions", standardAuth, s.codexLiveHandler.HandleTranscriptionSession)
 	s.engine.GET("/v1/realtime/translations", realtimeAuth, s.codexLiveHandler.HandleTranslation)

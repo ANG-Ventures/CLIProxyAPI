@@ -244,6 +244,11 @@ type CodexHeaderDefaults struct {
 type XAIConfig struct {
 	// InjectXSearch injects xAI's native x_search tool when the request does not declare it.
 	InjectXSearch bool `yaml:"inject-x-search" json:"inject-x-search"`
+
+	// RealtimeMintAuth pins the ONE xAI OAuth seat (auth id, file name, label or account email) that mints
+	// Grok Voice realtime client secrets on POST /v1/realtime/client_secrets with a grok-voice-* model.
+	// Empty (the default) leaves the mint off: such requests answer 503 and nothing is sent upstream.
+	RealtimeMintAuth string `yaml:"realtime-mint-auth,omitempty" json:"realtime-mint-auth,omitempty"`
 }
 
 // SensitivePatternRule defines a Go RE2 regular expression replacement rule.

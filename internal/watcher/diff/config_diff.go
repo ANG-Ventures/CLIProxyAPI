@@ -262,6 +262,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if oldCfg.XAI.InjectXSearch != newCfg.XAI.InjectXSearch {
 		changes = append(changes, fmt.Sprintf("xai.inject-x-search: %t -> %t", oldCfg.XAI.InjectXSearch, newCfg.XAI.InjectXSearch))
 	}
+	if oldCfg.XAI.RealtimeMintAuth != newCfg.XAI.RealtimeMintAuth {
+		changes = append(changes, fmt.Sprintf("xai.realtime-mint-auth: %q -> %q", oldCfg.XAI.RealtimeMintAuth, newCfg.XAI.RealtimeMintAuth))
+	}
 	oldLiveRelay := oldCfg.Codex.LiveMediaRelay
 	newLiveRelay := newCfg.Codex.LiveMediaRelay
 	if oldLiveRelay.Enabled != newLiveRelay.Enabled {
