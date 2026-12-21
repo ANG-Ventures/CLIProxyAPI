@@ -158,6 +158,9 @@ type ConvertCliToOpenAIParams struct {
 	lastReasoningFromCommentary bool
 	lastReasoningMessageSeq     uint64
 	LastImageHashByItemID       map[string][32]byte
+	// commentaryAsContent is the fleet opt-in (X-CPA-Codex-Commentary: content):
+	// phase=commentary messages stream as visible content, as before 93ee0b48.
+	commentaryAsContent bool
 }
 
 // ConvertCodexResponseToOpenAI translates a single chunk of a streaming response from the
@@ -174,7 +177,7 @@ type ConvertCliToOpenAIParams struct {
 //
 // Returns:
 //   - [][]byte: A slice of OpenAI-compatible JSON responses
-func ConvertCodexResponseToOpenAI(_ context.Context, modelName string, originalRequestRawJSON, requestRawJSON, rawJSON []byte, param *any) [][]byte {
+func ConvertCodexResponseToOpenAI(ctx context.Context, modelName string, originalRequestRawJSON, requestRawJSON, rawJSON []byte, param *any) [][]byte {
 	if *param == nil {
 		*param = &ConvertCliToOpenAIParams{
 			Model:                 modelName,
@@ -184,6 +187,7 @@ func ConvertCodexResponseToOpenAI(_ context.Context, modelName string, originalR
 			toolCallStates:        make(map[string]*toolCallStreamState),
 			citationKeys:          make(map[string]struct{}),
 			LastImageHashByItemID: make(map[string][32]byte),
+			commentaryAsContent:   translatorcommon.CodexChatCommentaryAsContent(ctx),
 		}
 	}
 
@@ -600,7 +604,7 @@ func ConvertCodexResponseToOpenAI(_ context.Context, modelName string, originalR
 //
 // Returns:
 //   - []byte: An OpenAI-compatible JSON response containing all message content and metadata
-func ConvertCodexResponseToOpenAINonStream(_ context.Context, _ string, originalRequestRawJSON, requestRawJSON, rawJSON []byte, _ *any) []byte {
+func ConvertCodexResponseToOpenAINonStream(ctx context.Context, _ string, originalRequestRawJSON, requestRawJSON, rawJSON []byte, _ *any) []byte {
 	rootResult := util.ParseGJSONBytesNoCopy(rawJSON)
 	// Verify this is a terminal response event.
 	responseType := rootResult.Get("type").String()
@@ -673,6 +677,7 @@ func ConvertCodexResponseToOpenAINonStream(_ context.Context, _ string, original
 		var messageAnnotations [][]byte
 		annotationKeys := make(map[string]struct{})
 		var contentRuneOffset int64
+		commentaryAsContent := translatorcommon.CodexChatCommentaryAsContent(ctx)
 
 		for _, outputItem := range outputArray {
 			outputType := outputItem.Get("type").String()
@@ -710,7 +715,7 @@ func ConvertCodexResponseToOpenAINonStream(_ context.Context, _ string, original
 					lastReasoningFromCommentary = false
 				}
 			case "message":
-				if isCodexCommentaryPhase(outputItem) {
+				if !commentaryAsContent && isCodexCommentaryPhase(outputItem) {
 					if contentResult := outputItem.Get("content"); contentResult.IsArray() {
 						var commentaryBuilder strings.Builder
 						for _, contentItem := range contentResult.Array() {
@@ -993,6 +998,12 @@ func isCodexCommentaryPhase(itemResult ojson.Result) bool {
 	return itemResult.Exists() && itemResult.Get("phase").String() == "commentary"
 }
 
+// isPrivateCommentary reports whether a streamed message item is commentary
+// routed to reasoning_content; with the fleet opt-in it is visible content.
+func (p *ConvertCliToOpenAIParams) isPrivateCommentary(itemResult ojson.Result) bool {
+	return !p.commentaryAsContent && isCodexCommentaryPhase(itemResult)
+}
+
 func newOpenAIStreamChunkDoc(p *ConvertCliToOpenAIParams, rootResult ojson.Result, modelName string) *ojson.Doc {
 	doc := ojson.NewDocString(`{"id":"","object":"chat.completion.chunk","created":12345,"model":"model","choices":[{"index":0,"delta":{},"finish_reason":null,"native_finish_reason":null}]}`)
 	if p.ServiceTier != "" {
@@ -1188,7 +1199,7 @@ func (p *ConvertCliToOpenAIParams) flushPendingMessages(rootResult ojson.Result,
 		}
 		var commentaryByID map[string]bool
 		var commentaryByIdx map[int64]bool
-		if needsOutputPhaseLookup {
+		if needsOutputPhaseLookup && !p.commentaryAsContent {
 			commentaryByID, commentaryByIdx = codexCompletedOutputCommentaryLookup(rootResult)
 		}
 		slices.SortFunc(remaining, func(a, b *messageStreamState) int {
@@ -1334,7 +1345,7 @@ func (p *ConvertCliToOpenAIParams) unlinkMessageState(state *messageStreamState)
 // that omit phase.
 func (p *ConvertCliToOpenAIParams) startMessageState(eventResult, itemResult ojson.Result, modelName string) [][]byte {
 	itemID, outputIdx, hasOutputIdx := messageEventKeys(eventResult, itemResult)
-	isCommentary := isCodexCommentaryPhase(itemResult)
+	isCommentary := p.isPrivateCommentary(itemResult)
 	if itemID == "" && !hasOutputIdx {
 		var outChunks [][]byte
 		if p.unkeyedMessageState != nil && !p.unkeyedMessageState.fromAdded && !p.unkeyedMessageState.hasTextDelta && !p.unkeyedMessageState.contentStarted && len(p.unkeyedMessageState.pendingAnnotations) > 0 {
@@ -1526,7 +1537,7 @@ func (p *ConvertCliToOpenAIParams) resolveOrCreateMessageAnnotationState(eventRe
 
 func (p *ConvertCliToOpenAIParams) consumeMessageDoneState(eventResult, itemResult ojson.Result) (state *messageStreamState, hadDelta bool, isCommentary bool) {
 	donePhase := itemResult.Get("phase").String()
-	isCommentary = isCodexCommentaryPhase(itemResult)
+	isCommentary = p.isPrivateCommentary(itemResult)
 	itemID, outputIdx, hasOutputIdx := messageEventKeys(eventResult, itemResult)
 	if itemID == "" && !hasOutputIdx {
 		if len(p.openMessageStates) == 1 {
