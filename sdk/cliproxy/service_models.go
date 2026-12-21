@@ -991,22 +991,30 @@ func buildGeminiConfigModels(entry *config.GeminiKey) []*ModelInfo {
 
 // appendDPXClaudeExtraModels registers a DPX unit's account-only Claude ids (t_4daada69: Mythos on the
 // seats that have it) beside the catalog, so routing finds a provider instead of answering 400
-// "unknown provider for model". Each id copies the newest catalog Claude model's metadata (thinking
-// levels, output ceiling, modalities) with its own id, display name and, when set, context length.
+// "unknown provider for model". Each id copies the metadata (thinking levels, output ceiling,
+// modalities) of the newest catalog row of its own family (opus, sonnet, fable, mythos, haiku), or of
+// the newest catalog row when the family has none, with its own id, display name and, when set,
+// context length. Its thinking-off form is always the strict one (no zero budget, no disable type).
 // An id the catalog already holds, a blank id, or a repeat is skipped; no extras = models unchanged.
 func appendDPXClaudeExtraModels(models []*ModelInfo, extras []config.DPXClaudeExtraModel) []*ModelInfo {
 	if len(extras) == 0 {
 		return models
 	}
-	var template *ModelInfo
+	var newest *ModelInfo
+	newestByFamily := map[string]*ModelInfo{}
 	seen := make(map[string]struct{}, len(models)+len(extras))
 	for _, m := range models {
 		if m == nil {
 			continue
 		}
 		seen[strings.ToLower(m.ID)] = struct{}{}
-		if template == nil || m.Created > template.Created {
-			template = m
+		if newest == nil || m.Created > newest.Created {
+			newest = m
+		}
+		if family := claudeExtraFamily(m.ID); family != "" {
+			if cur := newestByFamily[family]; cur == nil || m.Created > cur.Created {
+				newestByFamily[family] = m
+			}
 		}
 	}
 	out := models
@@ -1020,12 +1028,20 @@ func appendDPXClaudeExtraModels(models []*ModelInfo, extras []config.DPXClaudeEx
 			continue
 		}
 		seen[key] = struct{}{}
+		template := newestByFamily[claudeExtraFamily(id)]
+		if template == nil {
+			template = newest
+		}
 		info := ModelInfo{Object: "model", OwnedBy: "anthropic", Type: "claude"}
 		if template != nil {
 			info = cloneModelInfoForCatalogRoute(template)
 			if template.Thinking != nil {
 				thinking := *template.Thinking
 				thinking.Levels = append([]string(nil), template.Thinking.Levels...)
+				// An extra is newer than the catalog: thinking-off must take the strict form
+				// (adaptive at the lowest level), never "disabled" or "between_tools" (t_6fc7d435).
+				thinking.ZeroAllowed = false
+				thinking.DisableType = ""
 				info.Thinking = &thinking
 			}
 		}
@@ -1039,6 +1055,21 @@ func appendDPXClaudeExtraModels(models []*ModelInfo, extras []config.DPXClaudeEx
 		out = append(out, &info)
 	}
 	return out
+}
+
+// claudeExtraFamily returns the model family of a Claude id by prefix ("claude-opus-..." -> "opus"),
+// or "" when it is not one of the known families.
+func claudeExtraFamily(id string) string {
+	rest, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(id)), "claude-")
+	if !ok {
+		return ""
+	}
+	family, _, _ := strings.Cut(rest, "-")
+	switch family {
+	case "opus", "sonnet", "fable", "mythos", "haiku":
+		return family
+	}
+	return ""
 }
 
 func buildClaudeConfigModels(entry *config.ClaudeKey) []*ModelInfo {
