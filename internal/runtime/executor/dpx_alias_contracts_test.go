@@ -130,7 +130,7 @@ func TestNativeCompatibilityDelta(t *testing.T) {
 		t.Fatal("disabled wire not deterministic")
 	}
 	cfg := e.cfg.DPXContentAlias
-	s, err := contentalias.Open(cfg.StoreDirectory, contentalias.Binding{cfg.Principal, cfg.SessionID, cfg.Version}, contentalias.DefaultManifest())
+	s, err := contentalias.Open(cfg.StoreDirectory, contentalias.Binding{Principal: cfg.Principal, Session: cfg.SessionID, Version: cfg.Version}, contentalias.DefaultManifest())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestDPXAliasTypedDiagnostics(t *testing.T) {
 	before := append([]byte(nil), req.Payload...)
 	for _, raw := range []string{`{"system":"private-sentinel","tools":[{"name":"x","input_schema":{"$ref":"https://private-sentinel"}}]}`, `{"system":"private-sentinel","system":"duplicate"}`} {
 		cfg := e.cfg.DPXContentAlias
-		s, err := contentalias.Open(cfg.StoreDirectory, contentalias.Binding{cfg.Principal, cfg.SessionID, cfg.Version}, contentalias.DefaultManifest())
+		s, err := contentalias.Open(cfg.StoreDirectory, contentalias.Binding{Principal: cfg.Principal, Session: cfg.SessionID, Version: cfg.Version}, contentalias.DefaultManifest())
 		if err != nil {
 			t.Fatal(err)
 		}
