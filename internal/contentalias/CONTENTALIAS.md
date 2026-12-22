@@ -90,19 +90,27 @@ The caller then replays the restored text as history, so the way out has the
 inverse (`prose_replay.go`), for assistant messages only:
 
 1. Exact replay. The process remembers, per restored text block, where a tool or
-   property symbol stood, keyed by a hash of (binding, restored text). A matching
-   assistant text gets exactly those symbols back: upstream reads the bytes it
-   wrote and the cached prefix holds. A property key is often a common word
-   (`text`), so nothing else ever re-encodes one. A block in which upstream itself
-   wrote a declared tool name raw is remembered too, so it stays raw.
+   property symbol stood, keyed by a hash of (binding, origin, restored text). A
+   matching assistant text gets exactly those symbols back: upstream reads the
+   bytes it wrote and the cached prefix holds. A property key is often a common
+   word (`text`), so nothing else ever re-encodes one. A block in which upstream
+   itself wrote a declared tool name raw is remembered too, so it stays raw.
+
+   The origin tells blocks apart that restore to the same text from different
+   symbols (a key two tools declare; a tool name raw in one block and aliased in
+   the other). It is the id of the next `tool_use` in the message, or, for a text
+   with none after it, a hash of the texts and tool ids of the conversation before
+   it. Two blocks with the same text and origin but different symbols (two answers
+   to one request, no tool call) are ambiguous: neither mapping is used and rule 2
+   applies.
 2. No match (another unit wrote the turn, the entry was evicted, the client cut
-   or edited the text): each whole word run (letters, digits, `_`, `-`) that is a
+   or edited the text or, for a text with no tool call after it, the conversation
+   before it): each whole word run (letters, digits, `_`, `-`) that is a
    tool name in this request's `tools[]` becomes its alias. Property keys go out
    as the caller sent them.
 
 The memory is in-process, least-recently-used, and bounded (`replayBudget`:
-131,072 blocks plus spans; blocks over 1 MiB are not remembered). It needs no
-store: a unit mints a new binding when it starts. User, system and tool_result
+131,072 blocks plus spans). It needs no store: a unit mints a new binding when it starts. User, system and tool_result
 text is unchanged: a declared tool name there reaches upstream as written, as it
 always has. Tests: `prose_replay_test.go`.
 

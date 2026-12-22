@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"encoding/json"
+	"slices"
 	"sync"
 	"unicode/utf8"
 )
@@ -14,13 +15,21 @@ import (
 // intact:
 //
 //  1. Exact replay. For each restored text block, proseReplay remembers where a
-//     tool or property symbol stood, keyed by a hash of the restored text. An
-//     assistant text that matches gets exactly those symbols back, so upstream
-//     reads the bytes it wrote. A property key is often a common word ("text"),
-//     so only this rule ever re-encodes one.
+//     tool or property symbol stood, keyed by the restored text AND the block's
+//     origin. An assistant text that matches both gets exactly those symbols
+//     back, so upstream reads the bytes it wrote. A property key is often a
+//     common word ("text"), so only this rule ever re-encodes one.
 //  2. Otherwise (another unit wrote the turn, the entry was evicted, the client
 //     edited or cut the text) every whole word run that is a tool name declared
 //     by this request becomes that tool's alias. Property keys stay as they are.
+//
+// The origin is needed because different upstream blocks can restore to the same
+// text: a key declared by two tools, or a name written raw in one block and as
+// its alias in the other. Text alone would replay one block with the other's
+// symbols, raw tool name included. The origin is the id of the next tool_use in
+// the message, or for a text with none after it the conversation before it
+// (proseTrail). Two blocks that still share text and origin but not symbols are
+// ambiguous: neither mapping is used, rule 2 applies.
 //
 // The memory is the process's: a unit mints a new binding when it starts, so no
 // symbol outlives the process that remembers it.
@@ -31,16 +40,13 @@ type proseSpan struct {
 	alias      string
 }
 
-const (
-	// replayBudget bounds the memory in units of one per block plus one per span.
-	replayBudget = 1 << 17
-	// maxReplayText is the longest restored block that is remembered.
-	maxReplayText = 1 << 20
-)
+// replayBudget bounds the memory in units of one per block plus one per span.
+const replayBudget = 1 << 17
 
 type replayEntry struct {
-	key   [32]byte
-	spans []proseSpan
+	key       [32]byte
+	spans     []proseSpan
+	ambiguous bool
 }
 
 type proseReplay struct {
@@ -57,11 +63,97 @@ func newProseReplay(budget int) *proseReplay {
 
 var replays = newProseReplay(replayBudget)
 
-func replayKey(b Binding, text string) [32]byte {
-	h := sha256.New()
-	_ = json.NewEncoder(h).Encode(b)
-	h.Write([]byte(text))
-	return [32]byte(h.Sum(nil))
+// proseTrail is a running hash of a conversation's text blocks and tool ids: the
+// parts a client sends back unchanged (cache_control and the string or block
+// form of a text are not in it).
+type proseTrail [32]byte
+
+func (t proseTrail) add(kind string, digest [32]byte) proseTrail {
+	raw := append(t[:len(t):len(t)], kind...)
+	return sha256.Sum256(append(raw, digest[:]...))
+}
+
+// proseTurn follows one message and settles each text block with its replay key
+// once the block's origin is known, in block order.
+type proseTurn struct {
+	root   [32]byte // the binding
+	role   string
+	trail  proseTrail
+	open   []proseBlock
+	settle func(key [32]byte, spans []proseSpan)
+}
+
+type proseBlock struct {
+	digest [32]byte // of the restored text
+	before proseTrail
+	spans  []proseSpan
+}
+
+func (t *proseTurn) text(digest [32]byte, spans []proseSpan) {
+	t.open = append(t.open, proseBlock{digest, t.trail, spans})
+	t.trail = t.trail.add(t.role+" text", digest)
+}
+
+func (t *proseTurn) tool(id string) {
+	digest := sha256.Sum256([]byte(id))
+	for _, b := range t.open {
+		t.settle(proseTrail(t.root).add("tool", digest).add("text", b.digest), b.spans)
+	}
+	t.open = nil
+	t.trail = t.trail.add(t.role+" tool", digest)
+}
+
+func (t *proseTurn) end() {
+	for _, b := range t.open {
+		t.settle(proseTrail(t.root).add("trail", b.before).add("text", b.digest), b.spans)
+	}
+	t.open = nil
+}
+
+// follow runs a whole request message through the turn. It visits the texts
+// forwardContent encodes, in the same order.
+func (t *proseTurn) follow(content *node) {
+	text := func(n *node) {
+		if n != nil && n.kind == '"' {
+			t.text(sha256.Sum256([]byte(n.text)), nil)
+		}
+	}
+	if content != nil {
+		text(content)
+		for _, block := range content.items {
+			switch block.get("type").str() {
+			case "text":
+				if !block.has("signature") {
+					text(block.get("text"))
+				}
+			case "tool_use":
+				t.tool(block.get("id").str())
+			case "tool_result":
+				t.tool(block.get("tool_use_id").str())
+			}
+		}
+	}
+	t.end()
+}
+
+func bindingRoot(b Binding) [32]byte {
+	raw, _ := json.Marshal(b)
+	return sha256.Sum256(raw)
+}
+
+// followMessage advances the request's trail over one message and returns the
+// replay keys of its texts.
+func (m *RequestMap) followMessage(st *state, message *node) (keys [][32]byte) {
+	turn := proseTurn{root: bindingRoot(st.Binding), role: message.get("role").str(), trail: m.trail,
+		settle: func(key [32]byte, _ []proseSpan) { keys = append(keys, key) }}
+	turn.follow(message.get("content"))
+	m.trail = turn.trail
+	return keys
+}
+
+// answer is the turn that records the response to this request.
+func (m *RequestMap) answer() *proseTurn {
+	return &proseTurn{root: bindingRoot(m.st.Binding), role: "assistant", trail: m.trail, settle: replays.put}
 }
 
 func (r *proseReplay) put(key [32]byte, spans []proseSpan) {
@@ -69,14 +161,12 @@ func (r *proseReplay) put(key [32]byte, spans []proseSpan) {
 	defer r.mu.Unlock()
 	if old, ok := r.entries[key]; ok {
 		r.recent.MoveToFront(old)
-		// The same restored text from two different originals: keep the one with
-		// symbols, so a real name is never preferred over its alias.
-		if len(old.Value.(*replayEntry).spans) > 0 || len(spans) == 0 {
-			return
+		if entry := old.Value.(*replayEntry); !slices.Equal(entry.spans, spans) {
+			entry.ambiguous = true
 		}
-		r.drop(old)
+		return
 	}
-	r.entries[key] = r.recent.PushFront(&replayEntry{key, spans})
+	r.entries[key] = r.recent.PushFront(&replayEntry{key: key, spans: spans})
 	r.used += 1 + len(spans)
 	for r.used > r.budget {
 		r.drop(r.recent.Back())
@@ -97,22 +187,14 @@ func (r *proseReplay) get(key [32]byte) ([]proseSpan, bool) {
 		return nil, false
 	}
 	r.recent.MoveToFront(e)
-	return e.Value.(*replayEntry).spans, true
+	entry := e.Value.(*replayEntry)
+	return entry.spans, !entry.ambiguous
 }
 
-// rememberProse records a restored text block. A block with no symbol is
-// recorded only if it holds a declared tool name upstream itself wrote raw:
-// rule 2 would alias that name on replay and change the bytes.
-func (m *RequestMap) rememberProse(text string, spans []proseSpan) {
-	if len(spans) == 0 && len(m.toolSpans(&m.st, text)) == 0 {
-		return
-	}
-	replays.put(replayKey(m.st.Binding, text), spans)
-}
-
-// encodeAssistantText is encodeText for replayed assistant text.
-func (m *RequestMap) encodeAssistantText(st *state, text string) (string, error) {
-	spans, ok := replays.get(replayKey(st.Binding, text))
+// encodeAssistantText is encodeText for replayed assistant text; key is the
+// text's replay key.
+func (m *RequestMap) encodeAssistantText(st *state, key [32]byte, text string) (string, error) {
+	spans, ok := replays.get(key)
 	if ok {
 		check := RequestMap{st: *st}
 		for _, s := range spans {

@@ -2,6 +2,8 @@ package contentalias
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"hash"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -17,12 +19,11 @@ type textDecoder struct {
 	// tolerant leaves an unknown symbol verbatim instead of failing the
 	// stream (WordCodec consumers; the Claude response path stays strict).
 	tolerant bool
-	// restored is the strict decoder's output so far and spans its tool and
-	// property symbols, for the replay memory (prose_replay.go). untracked is
-	// set once the block outgrows maxReplayText.
-	restored  []byte
-	spans     []proseSpan
-	untracked bool
+	// restored hashes the strict decoder's output so far (size bytes) and spans
+	// are its tool and property symbols, for the replay memory (prose_replay.go).
+	restored hash.Hash
+	size     int
+	spans    []proseSpan
 }
 
 func (d *textDecoder) flush() (string, error) {
@@ -36,23 +37,21 @@ func (d *textDecoder) flush() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !d.untracked {
-		for _, s := range spans {
-			d.spans = append(d.spans, proseSpan{len(d.restored) + s.start, len(d.restored) + s.end, s.alias})
-		}
+	for _, s := range spans {
+		d.spans = append(d.spans, proseSpan{d.size + s.start, d.size + s.end, s.alias})
 	}
 	d.track(out)
 	return out, nil
 }
 func (d *textDecoder) track(out string) {
-	if d.tolerant || d.untracked {
+	if d.tolerant {
 		return
 	}
-	if len(d.restored)+len(out) > maxReplayText {
-		d.restored, d.spans, d.untracked = nil, nil, true
-		return
+	if d.restored == nil {
+		d.restored = sha256.New()
 	}
-	d.restored = append(d.restored, out...)
+	d.restored.Write([]byte(out))
+	d.size += len(out)
 }
 func (d *textDecoder) feed(text string) (string, error) {
 	// Encode aliases inside backtick spans and resource tokens too (t_cb095320),
@@ -88,10 +87,19 @@ func (d *textDecoder) feed(text string) (string, error) {
 	}
 	return out.String(), nil
 }
-func (d *textDecoder) finish() (string, error) {
-	out, err := d.flush()
-	if err == nil && !d.tolerant && !d.untracked {
-		d.m.rememberProse(string(d.restored), d.spans)
+func (d *textDecoder) finish() (string, error) { return d.flush() }
+
+// whole decodes a complete text.
+func (d *textDecoder) whole(text string) (string, error) {
+	first, err := d.feed(text)
+	if err != nil {
+		return "", err
 	}
-	return out, err
+	last, err := d.finish()
+	return first + last, err
+}
+
+// settle hands the finished block to the turn that remembers it.
+func (d *textDecoder) settle(turn *proseTurn) {
+	turn.text([32]byte(d.restored.Sum(nil)), d.spans)
 }

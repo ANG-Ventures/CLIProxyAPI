@@ -100,15 +100,6 @@ func containsAny(s string, words []string) bool {
 	}
 	return false
 }
-func (m *RequestMap) decodeText(text string) (string, error) {
-	d := textDecoder{m: m}
-	first, err := d.feed(text)
-	if err != nil {
-		return "", err
-	}
-	last, err := d.finish()
-	return first + last, err
-}
 
 // decodeValue restores the word and literal symbols in a tool_use input value.
 // Anything else shaped like a symbol is what the model typed and passes through

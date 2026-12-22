@@ -11,6 +11,7 @@ type RequestMap struct {
 	schemas map[string]*schema
 	allowed map[string]bool
 	reverse map[string]string
+	trail   proseTrail // the request's messages (prose_replay.go)
 }
 
 func Prepare(raw []byte, s *Session) ([]byte, *RequestMap, error) {
@@ -186,8 +187,13 @@ func prepareOn(raw []byte, n *node, st state) ([]byte, *RequestMap, state, error
 		}
 		for _, message := range messages.items {
 			encode := st.encodeText
+			keys := m.followMessage(&st, message)
 			if message.get("role").str() == "assistant" {
-				encode = func(text string) (string, error) { return m.encodeAssistantText(&st, text) }
+				encode = func(text string) (string, error) {
+					key := keys[0]
+					keys = keys[1:]
+					return m.encodeAssistantText(&st, key, text)
+				}
 			}
 			if err := m.forwardContent(message.get("content"), &st, encode, &edits); err != nil {
 				return nil, nil, st, err
@@ -275,31 +281,41 @@ func (m *RequestMap) RestoreJSON(raw []byte) ([]byte, error) {
 	}
 	edits := []edit{}
 	markers := 0
+	turn := m.answer()
 	content := n.get("content")
 	if content != nil {
 		if content.kind != '[' {
 			return nil, Error("content")
 		}
 		for _, block := range content.items {
-			if err := m.restoreBlock(block, &edits, &markers); err != nil {
+			if err := m.restoreBlock(block, turn, &edits, &markers); err != nil {
 				return nil, err
 			}
 		}
 	}
+	turn.end()
 	return apply(raw, edits)
 }
-func (m *RequestMap) restoreBlock(block *node, edits *[]edit, markers *int) error {
+func (m *RequestMap) restoreBlock(block *node, turn *proseTurn, edits *[]edit, markers *int) error {
 	switch block.get("type").str() {
 	case "text":
 		if block.has("signature") {
 			return nil
 		}
-		return textEdit(block.get("text"), m.decodeText, edits)
+		return textEdit(block.get("text"), func(text string) (string, error) {
+			d := textDecoder{m: m}
+			out, err := d.whole(text)
+			if err == nil {
+				d.settle(turn)
+			}
+			return out, err
+		}, edits)
 	case "tool_reference", "tool_result", "tool_search_tool_result":
 		return m.referenceEdits(block, nil, true, edits)
 	case "tool_use":
 		name := block.get("name")
 		original, ok := m.reverse[name.str()]
+		turn.tool(block.get("id").str())
 		if block.has("signature") {
 			return Error("signed_tool_block")
 		}

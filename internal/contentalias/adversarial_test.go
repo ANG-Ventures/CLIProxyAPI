@@ -133,7 +133,7 @@ func TestReplayCorruptVersionAndConcurrentSessions(t *testing.T) {
 				return
 			}
 			n, _ := parse(wire)
-			got, err := m.decodeText(n.get("system").str())
+			got, err := (&textDecoder{m: m}).whole(n.get("system").str())
 			want, _ := parse(raw)
 			if err != nil || got != want.get("system").str() {
 				errs <- fmt.Errorf("concurrent round trip")
