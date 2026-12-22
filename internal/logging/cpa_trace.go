@@ -265,14 +265,20 @@ func (w *cpaTraceResponseWriter) applyTraceHeaderStatus(status int) {
 	header.Del(CPAServedByHeader)
 	header.Del(CPARouteIDHeader)
 	armed, served, servedBy, servedID, dispatchedID := w.state.receipt()
+	failed := status < 200 || status >= 300
 	switch {
-	case served:
+	case served && !failed:
 		header.Set(CPAServedByHeader, servedBy)
 		if servedID != "" {
 			header.Set(CPARouteIDHeader, servedID)
 		}
-	case armed && (status < 200 || status >= 300):
+	case (armed || served) && failed:
+		// A non-2xx answer was served by no attempt, even when the conductor confirmed one
+		// before the handler failed (e.g. a stream that closed before any deliverable frame).
 		header.Set(CPAServedByHeader, CPAServedByNone)
+		if dispatchedID == "" {
+			dispatchedID = servedID
+		}
 		if dispatchedID != "" {
 			header.Set(CPARouteIDHeader, dispatchedID)
 		}

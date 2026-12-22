@@ -3340,7 +3340,7 @@ func (m *Manager) tryAntigravityCreditsExecuteCandidates(ctx context.Context, re
 		creditsCtx = m.withAntigravityModelState(creditsCtx, c.auth)
 		creditsCtx = contextWithRequestedModelAlias(creditsCtx, creditsOpts, routeModel)
 		creditsCtx = coreusage.WithSelectionID(creditsCtx, "")
-		creditsCtx = m.newUpstreamAttemptContext(creditsCtx)
+		creditsCtx = m.newPrepareAttemptContext(creditsCtx)
 		prepareSeq := m.nextExecutionSeq()
 		preparedAuth, errPrepare := m.prepareRequestAuth(creditsCtx, c.executor, c.auth)
 		if errPrepare != nil {
@@ -3528,7 +3528,7 @@ func (m *Manager) tryAntigravityCreditsExecuteStreamCandidates(ctx context.Conte
 		creditsCtx = m.withAntigravityModelState(creditsCtx, c.auth)
 		creditsCtx = contextWithRequestedModelAlias(creditsCtx, creditsOpts, routeModel)
 		creditsCtx = coreusage.WithSelectionID(creditsCtx, "")
-		creditsCtx = m.newUpstreamAttemptContext(creditsCtx)
+		creditsCtx = m.newPrepareAttemptContext(creditsCtx)
 		prepareSeq := m.nextExecutionSeq()
 		preparedAuth, errPrepare := m.prepareRequestAuth(creditsCtx, c.executor, c.auth)
 		if errPrepare != nil {

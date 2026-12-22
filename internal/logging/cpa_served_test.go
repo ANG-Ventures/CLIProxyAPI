@@ -105,6 +105,12 @@ func TestWireIdentityHeaderContract(t *testing.T) {
 			GinCPAAttemptReceipt(c).Served("0123456789ABCDEF", "11111111-2222-3333-4444-555555555555")
 			c.JSON(200, gin.H{})
 		}},
+		{"confirmed then handler failed non-2xx: none + that attempt", "none", ridA, func(c *gin.Context) {
+			r := GinCPAAttemptReceipt(c)
+			r.Dispatched(ridA)
+			r.Served(idxA, ridA)
+			c.JSON(502, gin.H{"error": "stream closed before data"})
+		}},
 		{"malformed dispatched id ignored", "none", "", func(c *gin.Context) {
 			r := GinCPAAttemptReceipt(c)
 			r.Dispatched("not-hex\r\nx: y")

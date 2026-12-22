@@ -523,6 +523,107 @@ func TestWireIdentityNoDispatch(t *testing.T) {
 	}
 }
 
+// saPrepareFailExecutor is the codex executor with a credential-preparation step that reaches
+// the network and fails, the way Antigravity's OAuth refresh / project discovery does: it marks
+// the upstream attempt tracker, then errors before any model request is sent.
+type saPrepareFailExecutor struct {
+	*runtimeexecutor.CodexExecutor
+	prepares int
+	mu       sync.Mutex
+}
+
+func (e *saPrepareFailExecutor) ShouldPrepareRequestAuth(*cliproxyauth.Auth) bool { return true }
+
+func (e *saPrepareFailExecutor) PrepareRequestAuth(ctx context.Context, _ *cliproxyauth.Auth) (*cliproxyauth.Auth, error) {
+	e.mu.Lock()
+	e.prepares++
+	e.mu.Unlock()
+	cliproxyexecutor.MarkUpstreamAttempt(ctx)
+	return nil, &cliproxyauth.Error{Code: "token_refresh_failed", Message: "oauth refresh failed", HTTPStatus: http.StatusServiceUnavailable}
+}
+
+func TestWireIdentityPrepareFailureIsNotAnAttempt(t *testing.T) {
+	enableIngest(t)
+	for _, stream := range []bool{false, true} {
+		name := map[bool]string{false: "nonstream", true: "stream"}[stream]
+		t.Run(name, func(t *testing.T) {
+			rig := newSARig(t, "sa-prepfail-"+name+"-", nil)
+			exec := &saPrepareFailExecutor{CodexExecutor: runtimeexecutor.NewCodexExecutor(&config.Config{})}
+			rig.manager.RegisterExecutor(exec)
+			out := rig.do(t, stream, false, saModel, 0)
+			assertNoForbidden(t, out.Headers, false)
+			if out.Status < 400 {
+				t.Fatalf("status %d body %s", out.Status, out.Body)
+			}
+			exec.mu.Lock()
+			prepares := exec.prepares
+			exec.mu.Unlock()
+			if prepares == 0 {
+				t.Fatal("credential preparation never ran")
+			}
+			if got := out.Headers.Get("x-pool-served-by"); got != "none" {
+				t.Fatalf("served-by %q, want none", got)
+			}
+			if got := out.Headers.Get("x-pool-route-id"); got != "" {
+				t.Fatalf("credential preparation surfaced as route id %q", got)
+			}
+			if len(out.Records) != 0 || len(out.Ingested) != 0 {
+				t.Fatalf("credential preparation produced usage rows: %v", out.Records)
+			}
+			rig.hitsMu.Lock()
+			hits := len(rig.hits)
+			rig.hitsMu.Unlock()
+			if hits != 0 {
+				t.Fatalf("model upstream hit although preparation failed: %v", rig.hits)
+			}
+			rig.receipt("prepare_failed_"+name, stream, out, "credential preparation touched the network and failed; no model attempt: served-by none, route id absent, zero usage rows")
+		})
+	}
+}
+
+// A count the executor answers locally (codex: tiktoken) never reaches an upstream, so it is
+// not a served attempt: a 2xx with neither identity header, and no usage row.
+func TestWireIdentityLocalCountIsNotAnAttempt(t *testing.T) {
+	rig := newSARig(t, "sa-count-", nil)
+	gin.SetMode(gin.TestMode)
+	e := gin.New()
+	e.Use(internallogging.CPATraceIDMiddleware())
+	e.POST("/v1/responses/input_tokens", func(c *gin.Context) {
+		meta := map[string]any{
+			cliproxyexecutor.SelectedAuthIndexCallbackMetadataKey: internallogging.GinCPATraceIDCallback(c),
+			cliproxyexecutor.AttemptReceiptMetadataKey:            cliproxyexecutor.AttemptReceipt(internallogging.GinCPAAttemptReceipt(c)),
+		}
+		req := cliproxyexecutor.Request{Model: saModel, Payload: []byte(fmt.Sprintf(`{"model":%q,"input":"hello"}`, saModel))}
+		opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("openai-response"), Metadata: meta}
+		resp, err := rig.manager.ExecuteCount(context.WithValue(c.Request.Context(), "gin", c), []string{"codex"}, req, opts)
+		if err != nil {
+			writeSAError(c, err)
+			return
+		}
+		c.Data(http.StatusOK, "application/json", resp.Payload)
+	})
+	srv := httptest.NewServer(e)
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/v1/responses/input_tokens", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d body %s", resp.StatusCode, body)
+	}
+	if got, route := resp.Header.Get("x-pool-served-by"), resp.Header.Get("x-pool-route-id"); got != "" || route != "" {
+		t.Fatalf("local count reported as served attempt: served-by %q route %q", got, route)
+	}
+	rig.hitsMu.Lock()
+	hits := len(rig.hits)
+	rig.hitsMu.Unlock()
+	if hits != 0 {
+		t.Fatalf("count reached upstream: %v", rig.hits)
+	}
+}
+
 func TestWireIdentityEarlyHeaderCommit(t *testing.T) {
 	enableIngest(t)
 	rig := newSARig(t, "sa-early-", nil)

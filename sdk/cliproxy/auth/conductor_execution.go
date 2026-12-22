@@ -57,6 +57,17 @@ func (m *Manager) newUpstreamAttemptContext(ctx context.Context) context.Context
 	return cliproxyexecutor.WithUpstreamAttemptTrackerHook(ctx, func() { receipt.Dispatched(attemptID) })
 }
 
+// newPrepareAttemptContext is the per-auth credential-preparation context: the request-scoped
+// error config plus a hook-less tracker. It does not mint an attempt id: preparation (OAuth
+// refresh, project discovery) is not a model attempt and must never become x-pool-route-id.
+func (m *Manager) newPrepareAttemptContext(ctx context.Context) context.Context {
+	ctx = logging.WithFreshResponseHeadersHolder(ctx)
+	if RequestScopedErrorConfigFromContext(ctx) == nil {
+		ctx = WithRequestScopedErrorConfig(ctx, m.runtimeConfigSnapshot())
+	}
+	return cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
+}
+
 // newUpstreamAttemptContext is the auxiliary (credential refresh) attempt context. It does not
 // mint an attempt id: a refresh is not a model attempt and must never become x-pool-route-id.
 func newUpstreamAttemptContext(ctx context.Context) context.Context {
@@ -2078,7 +2089,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		execCtx = m.withAntigravityModelState(execCtx, auth)
 		execCtx = contextWithRequestedModelAlias(execCtx, pickOpts, routeModel)
 		execCtx = coreusage.WithSelectionID(execCtx, selectionIDFromOptions(pickOpts))
-		execCtx = m.newUpstreamAttemptContext(execCtx)
+		execCtx = m.newPrepareAttemptContext(execCtx)
 
 		models, pooled, aliasResult, routing := m.preparedExecutionModelsWithAliasForRequest(execCtx, auth, routeModel, pickOpts.Headers)
 		if len(models) == 0 {
@@ -2451,7 +2462,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 		execCtx = m.withAntigravityModelState(execCtx, auth)
 		execCtx = contextWithRequestedModelAlias(execCtx, pickOpts, routeModel)
 		execCtx = coreusage.WithSelectionID(execCtx, selectionIDFromOptions(pickOpts))
-		execCtx = m.newUpstreamAttemptContext(execCtx)
+		execCtx = m.newPrepareAttemptContext(execCtx)
 
 		models, pooled, aliasResult, routing := m.preparedExecutionModelsWithAliasForRequest(execCtx, auth, routeModel, pickOpts.Headers)
 		if len(models) == 0 {
@@ -2703,7 +2714,10 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				continue
 			}
 			m.MarkResult(execCtx, result)
-			publishServedAttempt(execCtx, execOpts.Metadata, auth)
+			// A count answered locally (token estimator) reached no upstream: not a served attempt.
+			if cliproxyexecutor.UpstreamAttempted(execCtx) {
+				publishServedAttempt(execCtx, execOpts.Metadata, auth)
+			}
 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)
 			rewriteForceMappedResponse(&resp, attemptAliasResult)
 			return resp, nil
@@ -2989,7 +3003,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 				Reused: selection.Retained(), Model: routeModel, CredentialPolicy: credentialPolicyFromContext(ctx),
 			})
 		}
-		execCtx = m.newUpstreamAttemptContext(execCtx)
+		execCtx = m.newPrepareAttemptContext(execCtx)
 		models, pooled, aliasResult, routing := m.executionModelCandidatesWithAlias(auth, routeModel)
 		// Home owns dispatched credential availability; only local selections need state filtering.
 		if selection == nil {
