@@ -111,14 +111,36 @@ func (m *RequestMap) decodeValue(text string) (string, error) {
 func (m *RequestMap) decodeToken(text string) (string, error) {
 	var failure error
 	out := decodePattern.ReplaceAllStringFunc(text, func(alias string) string {
-		e, ok := m.st.Symbols[alias]
-		if !ok || (e.Kind != "w" && e.Kind != "l") {
+		original, ok := m.proseOriginal(alias)
+		if !ok {
 			failure = Error("unknown_prose_symbol")
 			return alias
 		}
-		return e.Original
+		return original
 	})
 	return out, failure
+}
+
+// proseOriginal is the caller's spelling of a symbol the model wrote in
+// response prose. Word and literal symbols come from encodeText. Tool and
+// property symbols come from tools[]: the model names the tool it is about to
+// call ("I'll call `dpx_v1_t_grain_chalk`") or its argument key, and both
+// read back as the caller's tool name and property key (t_9d7b44d4: before,
+// such a turn was refused unknown_prose_symbol). A token that is not in the
+// map is still refused.
+func (m *RequestMap) proseOriginal(alias string) (string, bool) {
+	e, ok := m.st.Symbols[alias]
+	if !ok {
+		return "", false
+	}
+	switch e.Kind {
+	case "w", "l", "t":
+		return e.Original, true
+	case "p":
+		// Original is tool NUL path NUL key (schema.go); the prose name is the key.
+		return e.Original[strings.LastIndexByte(e.Original, 0)+1:], true
+	}
+	return "", false
 }
 func textEdit(n *node, encode func(string) (string, error), edits *[]edit) error {
 	if n == nil || n.kind != '"' {

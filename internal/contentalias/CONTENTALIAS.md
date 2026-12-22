@@ -73,6 +73,19 @@ a name already shaped `dpx_v1_*` (a wire alias echoed back as a plain name).
 A refused request leaves the persisted map unchanged. Tests:
 `history_unknown_tool_test.go`.
 
+## Tool and property aliases in response prose (t_9d7b44d4)
+
+The model sees tools[] only as aliases, so when it writes a preamble before a
+tool call ("I'll call `dpx_v1_t_grain_chalk` with dpx_v1_p_mocha_fjord set to
+hello") the visible text carries a tool or property symbol. The strict prose
+decode (`decodeToken`, both the SSE `Stream` and `RestoreJSON`) used to accept
+only word and literal symbols, so such a turn failed `unknown_prose_symbol` even
+though every token in it was in this session's map (dtlr, claude-opus-5-6 on CLI
+2.1.290: 4 of 8 tool turns, 2026-12-21). `proseOriginal` now restores a tool
+symbol to the caller's tool name and a property symbol to its key. A token shaped
+like a symbol that the map does not hold is still refused. Tests:
+`prose_tool_symbol_test.go`.
+
 ## Near-copied tool aliases (t_7bd8c9b9)
 
 The model mis-copies a `dpx_v1_t_<24 hex>` tool alias in about 0.16% of tool
