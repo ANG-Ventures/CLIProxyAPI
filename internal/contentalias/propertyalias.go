@@ -50,6 +50,36 @@ var aliasWords = [...]string{
 
 func validVersion(v string) bool { return v == bindingV1 || v == bindingV2 || v == bindingV3 }
 
+// propertyOriginal identifies one schema property: tool NUL path NUL key. When a
+// part itself contains NUL (valid in a JSON key, and a path repeats its parents'
+// keys) that join could not be split again, and two properties could share it,
+// so the parts are written as a JSON array instead, which contains no NUL.
+func propertyOriginal(tool, path, key string) string {
+	original := tool + "\x00" + path + "\x00" + key
+	if strings.Count(original, "\x00") == 2 {
+		return original
+	}
+	raw, _ := json.Marshal([]string{tool, path, key})
+	return string(raw)
+}
+
+// propertyKey is the key in a propertyOriginal. Any other string has no key: a
+// store written before the JSON form may hold a join with more NULs, which
+// cannot be told apart from another property's.
+func propertyKey(original string) (string, bool) {
+	parts := strings.Split(original, "\x00")
+	if len(parts) == 1 {
+		parts = nil
+		if json.Unmarshal([]byte(original), &parts) != nil {
+			return "", false
+		}
+	}
+	if len(parts) != 3 {
+		return "", false
+	}
+	return parts[2], true
+}
+
 // propertySymbol is probe k's v2 alias for a property original.
 func propertySymbol(b Binding, original string, k int) string {
 	key, _ := json.Marshal([]any{b.Principal, b.Session, b.Version, "p", original, k})

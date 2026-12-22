@@ -73,6 +73,49 @@ a name already shaped `dpx_v1_*` (a wire alias echoed back as a plain name).
 A refused request leaves the persisted map unchanged. Tests:
 `history_unknown_tool_test.go`.
 
+## Tool and property aliases in response prose (t_9d7b44d4)
+
+The model sees tools[] only as aliases, so when it writes a preamble before a
+tool call ("I'll call `dpx_v1_t_grain_chalk` with dpx_v1_p_mocha_fjord set to
+hello") the visible text carries a tool or property symbol. The strict prose
+decode (`decodeToken`, both the SSE `Stream` and `RestoreJSON`) used to accept
+only word and literal symbols, so such a turn failed `unknown_prose_symbol` even
+though every token in it was in this session's map (dtlr, claude-opus-5-6 on CLI
+2.1.290: 4 of 8 tool turns, 2026-12-21). `proseOriginal` now restores a tool
+symbol to the caller's tool name and a property symbol to its key. A token shaped
+like a symbol that the map does not hold is still refused. A key may be any JSON
+string, NUL included: `propertyOriginal` keeps tool, path and key apart, and a
+stored original that does not split into those three is refused too. Tests:
+`prose_tool_symbol_test.go`, `property_key_nul_test.go`.
+
+The caller then replays the restored text as history, so the way out has the
+inverse (`prose_replay.go`), for assistant messages only:
+
+1. Exact replay. The process remembers, per restored text block, where a tool or
+   property symbol stood, keyed by a hash of (binding, origin, restored text). A
+   matching assistant text gets exactly those symbols back: upstream reads the
+   bytes it wrote and the cached prefix holds. A property key is often a common
+   word (`text`), so nothing else ever re-encodes one. A block in which upstream
+   itself wrote a declared tool name raw is remembered too, so it stays raw.
+
+   The origin tells blocks apart that restore to the same text from different
+   symbols (a key two tools declare; a tool name raw in one block and aliased in
+   the other). It is the id of the next `tool_use` in the message, or, for a text
+   with none after it, a hash of the texts and tool ids of the conversation before
+   it. Two blocks with the same text and origin but different symbols (two answers
+   to one request, no tool call) are ambiguous: neither mapping is used and rule 2
+   applies.
+2. No match (another unit wrote the turn, the entry was evicted, the client cut
+   or edited the text or, for a text with no tool call after it, the conversation
+   before it): each whole word run (letters, digits, `_`, `-`) that is a
+   tool name in this request's `tools[]` becomes its alias. Property keys go out
+   as the caller sent them.
+
+The memory is in-process, least-recently-used, and bounded (`replayBudget`:
+131,072 blocks plus spans). It needs no store: a unit mints a new binding when it starts. User, system and tool_result
+text is unchanged: a declared tool name there reaches upstream as written, as it
+always has. Tests: `prose_replay_test.go`.
+
 ## Near-copied tool aliases (t_7bd8c9b9)
 
 The model mis-copies a `dpx_v1_t_<24 hex>` tool alias in about 0.16% of tool

@@ -35,10 +35,15 @@ type Stream struct {
 	terminal               bool
 	queuedBytes            int
 	markers                int
+	turn                   *proseTurn
 }
 
 func (m *RequestMap) NewStream() *Stream {
-	return &Stream{m: m, blocks: map[int]*blockState{}, seen: map[int]bool{}}
+	s := &Stream{m: m, blocks: map[int]*blockState{}, seen: map[int]bool{}}
+	if m != nil {
+		s.turn = m.answer()
+	}
+	return s
 }
 func (s *Stream) fail(err error) ([]byte, error) {
 	s.failed = true
@@ -239,6 +244,7 @@ func (s *Stream) handle(raw []byte) error {
 			}
 		}
 		if b.kind == "tool_use" {
+			s.turn.tool(block.get("id").str())
 			name := block.get("name").str()
 			if original, ok := s.m.reverse[name]; !ok || !s.m.allowed[original] {
 				if !aliasShapedToolName(name) {
@@ -375,6 +381,7 @@ func (s *Stream) handle(raw []byte) error {
 			if err != nil {
 				return err
 			}
+			b.text.settle(s.turn)
 			if decoded != "" {
 				s.enqueue(&queued{raw: deltaEvent(index, decoded), ready: true})
 			}
@@ -392,6 +399,7 @@ func (s *Stream) handle(raw []byte) error {
 			return Error("stream_order")
 		}
 		s.ended = true
+		s.turn.end()
 	case "error":
 		// An upstream SSE error event (overloaded_error, api_error,
 		// rate_limit_error, ...) is an upstream fault, not a shape violation:

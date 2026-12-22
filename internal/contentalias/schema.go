@@ -124,7 +124,7 @@ func (c *compiler) compile(n *node, path string) (*schema, error) {
 			if strings.HasPrefix(key, "dpx_v1_") {
 				return nil, Error("reserved_property")
 			}
-			alias, err := c.st.allocate("p", c.tool+"\x00"+path+"\x00"+key)
+			alias, err := c.st.allocate("p", propertyOriginal(c.tool, path, key))
 			if err != nil {
 				return nil, err
 			}
