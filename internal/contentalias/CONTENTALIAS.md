@@ -86,6 +86,26 @@ symbol to the caller's tool name and a property symbol to its key. A token shape
 like a symbol that the map does not hold is still refused. Tests:
 `prose_tool_symbol_test.go`.
 
+The caller then replays the restored text as history, so the way out has the
+inverse (`prose_replay.go`), for assistant messages only:
+
+1. Exact replay. The process remembers, per restored text block, where a tool or
+   property symbol stood, keyed by a hash of (binding, restored text). A matching
+   assistant text gets exactly those symbols back: upstream reads the bytes it
+   wrote and the cached prefix holds. A property key is often a common word
+   (`text`), so nothing else ever re-encodes one. A block in which upstream itself
+   wrote a declared tool name raw is remembered too, so it stays raw.
+2. No match (another unit wrote the turn, the entry was evicted, the client cut
+   or edited the text): each whole word run (letters, digits, `_`, `-`) that is a
+   tool name in this request's `tools[]` becomes its alias. Property keys go out
+   as the caller sent them.
+
+The memory is in-process, least-recently-used, and bounded (`replayBudget`:
+131,072 blocks plus spans; blocks over 1 MiB are not remembered). It needs no
+store: a unit mints a new binding when it starts. User, system and tool_result
+text is unchanged: a declared tool name there reaches upstream as written, as it
+always has. Tests: `prose_replay_test.go`.
+
 ## Near-copied tool aliases (t_7bd8c9b9)
 
 The model mis-copies a `dpx_v1_t_<24 hex>` tool alias in about 0.16% of tool
