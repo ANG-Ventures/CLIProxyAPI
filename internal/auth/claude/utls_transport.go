@@ -145,6 +145,10 @@ func claudeOAuthTLSClientHelloSpec() *tls.ClientHelloSpec {
 			&tls.SupportedPointsExtension{SupportedPoints: []byte{0}},
 			&tls.SessionTicketExtension{},
 			&tls.SignatureAlgorithmsExtension{SupportedSignatureAlgorithms: []tls.SignatureScheme{
+				// fleet seam (t_e7060630, operator ruling 2026-12-21): upstream's
+				// 2.1.351 capture also offers ML-DSA-65/87/44 first
+				// (0x0905/0x0906/0x0904). The fleet's pinned CLI 2.1.290 does not,
+				// so they are left out. Pinned by TestFleetClaudeOAuthHelloOmitsMLDSA.
 				tls.ECDSAWithP256AndSHA256,
 				tls.PSSWithSHA256,
 				tls.PKCS1WithSHA256,

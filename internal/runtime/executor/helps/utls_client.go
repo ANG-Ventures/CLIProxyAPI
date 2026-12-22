@@ -196,11 +196,22 @@ func newClaudeCodeTLSConfigWithRoots(host string, sessionCache tls.ClientSession
 	}
 }
 
+// ML-DSA TLS 1.3 signature scheme codepoints (IANA TLS SignatureScheme registry),
+// offered by BoringSSL in native Claude Code 2.1.351 (Bun 1.5.0). uTLS v1.8.2
+// does not define named constants for them.
+const (
+	tlsSignatureSchemeMLDSA44 tls.SignatureScheme = 0x0904
+	tlsSignatureSchemeMLDSA65 tls.SignatureScheme = 0x0905
+	tlsSignatureSchemeMLDSA87 tls.SignatureScheme = 0x0906
+)
+
 // claudeCodeTLSClientHelloSpec reproduces the deterministic ClientHello emitted
-// by the native Claude Code 2.1.334 build (Bun 1.4.6, BoringSSL) on linux x64.
-// It offers the hybrid post-quantum group X25519MLKEM768 first and sends key
-// shares for both X25519MLKEM768 and X25519. Keep this spec in sync with a
-// fresh native capture whenever the advertised Claude Code version changes.
+// by the native Claude Code 2.1.351 build (Bun 1.5.0, BoringSSL).
+// It offers the hybrid post-quantum group X25519MLKEM768 first, sends key
+// shares for both X25519MLKEM768 and X25519. Upstream also prepends
+// ML-DSA-65/87/44 to signature_algorithms; the fleet seam below leaves them out.
+// Keep this spec in sync with a fresh native capture whenever the advertised
+// Claude Code version changes.
 func claudeCodeTLSClientHelloSpec() *tls.ClientHelloSpec {
 	return &tls.ClientHelloSpec{
 		CipherSuites: []uint16{
@@ -242,9 +253,10 @@ func claudeCodeTLSClientHelloSpec() *tls.ClientHelloSpec {
 				tls.PSSWithSHA512,
 				tls.PKCS1WithSHA512,
 				// fleet seam (t_12db1506, owner ruling Discord 1580521429315751967):
-				// upstream's 2.1.334 capture also offers Ed25519 (0x0807) and
-				// ECDSA P-521 (0x0603) here. The fleet's pinned CLI 2.1.290 offers
-				// neither, so they are left out and this list equals its capture.
+				// upstream's 2.1.351 capture also offers ML-DSA-65/87/44 first
+				// (0x0905/0x0906/0x0904), and Ed25519 (0x0807) and ECDSA P-521
+				// (0x0603) here. The fleet's pinned CLI 2.1.290 offers none of
+				// them, so they are left out and this list equals its capture.
 				// Pinned by TestFleetClaudeCodeHelloOmitsEd25519AndP521.
 				tls.PKCS1WithSHA1,
 			}},
@@ -291,6 +303,7 @@ var claudeCodeMessagesHeaderOrder = []string{
 	"anthropic-dangerous-direct-browser-access",
 	"anthropic-version",
 	"x-app",
+	"x-claude-1p-request-class",
 	"x-claude-code-prompt-id",
 	"x-claude-code-request-class",
 	"x-claude-code-sandy-plover",

@@ -255,7 +255,8 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			return nil, errProfile
 		}
 		stabilizedProfile = &resolvedProfile
-		if errRewrite := rewriteClaudeBillingHeaderVersionDoc(doc, stabilizedProfile.Version(), cchSigning); errRewrite != nil {
+		stabilizedProfile.UserAgent = helps.ClaudeUserAgentWithEntrypoint(stabilizedProfile.UserAgent, claudeCodeDetection.Entrypoint)
+		if errRewrite := rewriteClaudeBillingHeaderIdentityDoc(doc, *stabilizedProfile, cchSigning); errRewrite != nil {
 			return nil, errRewrite
 		}
 	}
@@ -264,6 +265,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	applyClaudePreservedThinkingBindingDoc(doc)
 	// Keep built-in cleanup before the final user payload rules (upstream v8.1.x);
 	// it is a business-body edit, so it also precedes aliasing.
+	stripEmptyAnthropicTextBlocksDoc(doc, baseURL)
 	stripPromptCacheOptionsDoc(doc)
 	ctx, aliasPreparedBody, aliasMap, err := e.prepareDPXAlias(ctx, doc.Bytes(), opts, confirmedClaudeCode, cloaked)
 	if err != nil { return nil, err }
