@@ -189,6 +189,7 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 		ExecutionID:           executionID,
 		SelectionID:           selectionID,
 		HomeSelection:         record.HomeSelection,
+		AttemptID:             strings.TrimSpace(record.AttemptID),
 		TraceID:               traceID,
 		SessionID:             sessionID,
 		ParentSessionID:       parentSessionID,
@@ -250,6 +251,7 @@ type queuedUsageDetail struct {
 	ExecutionID           string                      `json:"execution_id,omitempty"`
 	SelectionID           string                      `json:"selection_id,omitempty"`
 	HomeSelection         *coreusage.HomeSelection    `json:"home_selection,omitempty"`
+	AttemptID             string                      `json:"attempt_id,omitempty"`
 	TraceID               string                      `json:"trace_id,omitempty"`
 	SessionID             string                      `json:"session_id,omitempty"`
 	ParentSessionID       string                      `json:"parent_session_id,omitempty"`

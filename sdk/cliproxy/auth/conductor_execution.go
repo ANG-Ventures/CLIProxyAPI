@@ -24,6 +24,7 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
+	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexvideo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
@@ -37,17 +38,42 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+// newAttemptID mints an upstream attempt correlation ID: 32 lowercase hex (UUIDv4, no dashes).
+func newAttemptID() string {
+	return strings.ReplaceAll(uuid.NewString(), "-", "")
+}
+
 func (m *Manager) newUpstreamAttemptContext(ctx context.Context) context.Context {
 	ctx = logging.WithFreshResponseHeadersHolder(ctx)
 	if RequestScopedErrorConfigFromContext(ctx) == nil {
 		ctx = WithRequestScopedErrorConfig(ctx, m.runtimeConfigSnapshot())
 	}
-	return cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
+	attemptID := newAttemptID()
+	ctx = coreusage.WithAttemptID(ctx, attemptID)
+	receipt := cliproxyexecutor.AttemptReceiptFromContext(ctx)
+	if receipt == nil {
+		return cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
+	}
+	return cliproxyexecutor.WithUpstreamAttemptTrackerHook(ctx, func() { receipt.Dispatched(attemptID) })
 }
 
+// newUpstreamAttemptContext is the auxiliary (credential refresh) attempt context. It does not
+// mint an attempt id: a refresh is not a model attempt and must never become x-pool-route-id.
 func newUpstreamAttemptContext(ctx context.Context) context.Context {
 	ctx = logging.WithFreshResponseHeadersHolder(ctx)
 	return cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
+}
+
+// publishServedAttempt reports the attempt that is confirmed to serve the response.
+func publishServedAttempt(ctx context.Context, _ map[string]any, auth *Auth) {
+	if auth == nil {
+		return
+	}
+	receipt := cliproxyexecutor.AttemptReceiptFromContext(ctx)
+	if receipt == nil {
+		return
+	}
+	receipt.Served(strings.TrimSpace(auth.EnsureIndex()), coreusage.AttemptIDFromContext(ctx))
 }
 
 func claudeOAuthRequestCancellation(ctx context.Context, auth *Auth, err error) error {
@@ -486,6 +512,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 	ctx = withRequestRefusedAuths(ctx)
 	ctx = m.withRequestCredentialTrackingForProviders(ctx, normalized, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
+	ctx = cliproxyexecutor.WithAttemptReceipt(ctx, opts.Metadata)
 	opts = m.withPromptCacheKeyPolicy(normalized, req, opts)
 	if slices.Contains(normalized, "antigravity") {
 		m.EnsureLazyAntigravityCatalog(ctx, req.Model)
@@ -694,6 +721,7 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 	ctx = withRequestRefusedAuths(ctx)
 	ctx = m.withRequestCredentialTrackingForProviders(ctx, normalized, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
+	ctx = cliproxyexecutor.WithAttemptReceipt(ctx, opts.Metadata)
 	opts = m.withPromptCacheKeyPolicy(normalized, req, opts)
 	if slices.Contains(normalized, "antigravity") {
 		m.EnsureLazyAntigravityCatalog(ctx, req.Model)
@@ -796,6 +824,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 	ctx = withRequestRefusedAuths(ctx)
 	ctx = m.withRequestCredentialTrackingForProviders(ctx, normalized, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
+	ctx = cliproxyexecutor.WithAttemptReceipt(ctx, opts.Metadata)
 	if m.HomeEnabled() {
 		if unlockSession := m.lockHomeWebsocketSession(ctx, opts); unlockSession != nil {
 			defer unlockSession()
@@ -2303,6 +2332,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 				continue
 			}
 			m.MarkResult(execCtx, result)
+			publishServedAttempt(execCtx, execOpts.Metadata, auth)
 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)
 			rewriteForceMappedResponse(&resp, attemptAliasResult)
 			return resp, nil
@@ -2673,6 +2703,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				continue
 			}
 			m.MarkResult(execCtx, result)
+			publishServedAttempt(execCtx, execOpts.Metadata, auth)
 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)
 			rewriteForceMappedResponse(&resp, attemptAliasResult)
 			return resp, nil

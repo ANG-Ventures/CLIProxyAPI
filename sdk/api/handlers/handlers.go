@@ -448,6 +448,9 @@ func requestExecutionMetadata(ctx context.Context) map[string]any {
 		if traceCallback := logging.GinCPATraceIDCallback(ginCtx); traceCallback != nil {
 			meta[coreexecutor.SelectedAuthIndexCallbackMetadataKey] = traceCallback
 		}
+		if receipt := logging.GinCPAAttemptReceipt(ginCtx); receipt != nil {
+			meta[coreexecutor.AttemptReceiptMetadataKey] = coreexecutor.AttemptReceipt(receipt)
+		}
 	}
 	if executionSessionID := executionSessionIDFromContext(ctx); executionSessionID != "" {
 		meta[coreexecutor.ExecutionSessionMetadataKey] = executionSessionID

@@ -730,6 +730,7 @@ func (a *usageAdapter) HandleUsage(ctx context.Context, record coreusage.Record)
 		RequestID:            requestID,
 		TraceID:              traceID,
 		SelectionID:          selectionID,
+		AttemptID:            strings.TrimSpace(record.AttemptID),
 		Provider:             record.Provider,
 		BaseURL:              record.BaseURL,
 		ExecutorType:         record.ExecutorType,

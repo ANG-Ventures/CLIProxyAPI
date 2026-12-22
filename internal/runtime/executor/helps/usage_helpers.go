@@ -36,6 +36,7 @@ type UsageReporter struct {
 	traceID              string
 	selectionID          string
 	homeSelection        *usage.HomeSelection
+	attemptID            string
 	provider             string
 	baseURL              string
 	executorType         string
@@ -159,6 +160,7 @@ func NewUsageReporter(ctx context.Context, provider, model string, auth *cliprox
 		serviceTier:      usage.ServiceTierFromContext(ctx),
 		generate:         usage.GenerateFromContext(ctx),
 		stream:           usage.StreamFromContext(ctx),
+		attemptID:        usage.AttemptIDFromContext(ctx),
 	}
 	if auth != nil {
 		reporter.authID = auth.ID
@@ -829,6 +831,7 @@ func (r *UsageReporter) buildRecordForModel(model string, detail usage.Detail, f
 		TraceID:              r.traceID,
 		SelectionID:          r.selectionID,
 		HomeSelection:        r.homeSelection,
+		AttemptID:            r.attemptID,
 		Provider:             r.provider,
 		BaseURL:              r.baseURL,
 		ExecutorType:         r.executorType,
