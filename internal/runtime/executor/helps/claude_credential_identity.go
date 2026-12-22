@@ -1091,6 +1091,12 @@ func skipClaudeJSONValue(raw []byte, position int) int {
 	}
 }
 
+// fleetClaudeKeepUserIDExtras is the fleet seam over upstream 1fb379b7f, which
+// drops every caller key in metadata.user_id except parent_session_id. True (the
+// fleet default) keeps INV-M1: a key CPA does not own is forwarded unchanged
+// (t_5c5ebc62; TestDPXOAuthUserIDIsCredentialIdentity). False is upstream's filter.
+var fleetClaudeKeepUserIDExtras = true
+
 func rebuildClaudeMetadataUserID(existing, deviceID, accountUUID, sessionID string) ([]byte, error) {
 	extras := make([]claudeJSONMember, 0)
 	rawExisting := []byte(strings.TrimSpace(existing))
@@ -1117,8 +1123,12 @@ func rebuildClaudeMetadataUserID(existing, deviceID, accountUUID, sessionID stri
 			}
 			switch key {
 			case "device_id", "account_uuid", "session_id":
-			default:
+			case "parent_session_id":
 				extras = append(extras, claudeJSONMember{key: key, value: value})
+			default:
+				if fleetClaudeKeepUserIDExtras {
+					extras = append(extras, claudeJSONMember{key: key, value: value})
+				}
 			}
 		}
 	}

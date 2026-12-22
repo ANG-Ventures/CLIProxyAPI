@@ -21,6 +21,7 @@ import (
 )
 
 type codexReasoningReplayScope struct {
+	persistent         *helps.CodexPersistentTurn
 	modelName          string
 	sessionKey         string
 	requestFingerprint string
@@ -45,7 +46,11 @@ func applyCodexReasoningReplayCacheRequired(ctx context.Context, from sdktransla
 }
 
 func applyCodexReasoningReplayCacheRequiredDoc(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc) (codexReasoningReplayScope, bool, error) {
-	scope := codexReasoningReplayScopeFromRequestDoc(ctx, from, req, opts, doc)
+	return applyCodexReasoningReplayCacheRequiredDocWithItems(ctx, from, req, opts, doc, nil)
+}
+
+func applyCodexReasoningReplayCacheRequiredDocWithItems(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc, inputItems []ojson.Result) (codexReasoningReplayScope, bool, error) {
+	scope := codexReasoningReplayScopeFromRequestDocWithItems(ctx, from, req, opts, doc, inputItems)
 	if !scope.valid() {
 		return scope, false, nil
 	}
@@ -74,6 +79,10 @@ func codexReasoningReplayScopeFromRequest(ctx context.Context, from sdktranslato
 }
 
 func codexReasoningReplayScopeFromRequestDoc(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc) codexReasoningReplayScope {
+	return codexReasoningReplayScopeFromRequestDocWithItems(ctx, from, req, opts, doc, nil)
+}
+
+func codexReasoningReplayScopeFromRequestDocWithItems(ctx context.Context, from sdktranslator.Format, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, doc *ojson.Doc, inputItems []ojson.Result) codexReasoningReplayScope {
 	if !codexReasoningReplayEnabledForSource(from) || doc == nil {
 		return codexReasoningReplayScope{}
 	}
@@ -81,7 +90,9 @@ func codexReasoningReplayScopeFromRequestDoc(ctx context.Context, from sdktransl
 	if modelName == "" {
 		modelName = thinking.ParseSuffix(req.Model).ModelName
 	}
-	inputItems := doc.Get("input").Array()
+	if inputItems == nil {
+		inputItems = doc.Get("input").Array()
+	}
 	return codexReasoningReplayScope{
 		modelName:          modelName,
 		sessionKey:         codexReasoningReplaySessionKeyDoc(ctx, from, req, opts, doc),
@@ -866,6 +877,7 @@ func shortenCodexReplayCallIDIfNeeded(id string) string {
 }
 
 func cacheCodexReasoningReplayFromCompleted(scope codexReasoningReplayScope, completedData []byte) {
+	scope.persistent.RememberToolCall(completedData)
 	if !scope.valid() {
 		return
 	}

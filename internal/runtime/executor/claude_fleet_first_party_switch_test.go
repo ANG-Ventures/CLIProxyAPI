@@ -144,7 +144,7 @@ func sendFleetFirstPartyTurns(t *testing.T, version, entrypoint string, stream b
 	return captured
 }
 
-var fleetFirstPartyHeaders = []string{"X-Claude-Code-Prompt-Id", "X-Claude-Code-Request-Class", "X-Claude-Code-Sandy-Plover"}
+var fleetFirstPartyHeaders = []string{"X-Claude-Code-Prompt-Id", "X-Claude-Code-Request-Class", "X-Claude-Code-Sandy-Plover", "X-Claude-1P-Request-Class"}
 var fleetFirstPartyBetas = []string{claudeToolProvenanceBeta, claudeCacheDiagnosisBeta}
 var fleetFirstPartyBillingTags = []string{"cc_prompt_id", "cc_prompt_index", "cc_turn_index", "cc_turn_origin"}
 
@@ -156,6 +156,7 @@ var fleetFirstPartyCases = []struct {
 	{"sdk-ts 2.1.290 execute", "2.1.290", "sdk-ts", false},
 	{"cli 2.1.321 execute", "2.1.321", "cli", false},
 	{"sdk-ts 2.1.321 stream", "2.1.321", "sdk-ts", true},
+	{"cli 2.1.351 stream", "2.1.351", "cli", true}, // first range where upstream adds X-Claude-1P-Request-Class
 }
 
 // With the fleet switch off, none of upstream 704d76b3's synthesised fields leave

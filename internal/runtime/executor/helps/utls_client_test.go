@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/md5"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -203,6 +205,7 @@ type claudeCodeTLSFingerprintFixture struct {
 	ClientHelloLength   int
 	JA3                 string
 	JA3MD5              string
+	JA4                 string
 	ALPN                []string
 	HTTPVersion         string
 	CipherSuites        []uint16
@@ -215,19 +218,21 @@ type claudeCodeTLSFingerprintFixture struct {
 	KeyShareGroups      []uint16
 }
 
-// TestClaudeCodeTLSClientHelloSpecMatches334Capture pins the ClientHello of the
-// native Claude Code 2.1.334 build (Bun 1.4.6) sent to api.anthropic.com. The
+// TestClaudeCodeTLSClientHelloSpecMatches351Capture pins the ClientHello of the
+// native Claude Code 2.1.351 build (Bun 1.5.0) sent to api.anthropic.com. The
 // X25519MLKEM768 key share puts the hello past BoringSSL's padding window, so
 // unlike the 2.1.220 capture it carries no padding extension.
 // Fleet seam (t_12db1506): signature_algorithms is the pinned 2.1.290's list,
-// without 2.1.334's Ed25519 and ECDSA P-521, so the hello is 4 bytes shorter.
-func TestClaudeCodeTLSClientHelloSpecMatches334Capture(t *testing.T) {
+// without 2.1.351's ML-DSA-65/87/44, Ed25519 and ECDSA P-521, so the hello is
+// 10 bytes shorter than upstream's capture and its JA4 differs.
+func TestClaudeCodeTLSClientHelloSpecMatches351Capture(t *testing.T) {
 	t.Parallel()
 
 	fixture := claudeCodeTLSFingerprintFixture{
 		ClientHelloLength: 1495,
 		JA3:               "771,4865-4866-4867-49195-49199-49196-49200-52393-52392-49161-49171-49162-49172-156-157-47-53,0-23-65281-10-11-35-16-5-13-18-51-45-43,4588-29-23-24,0",
 		JA3MD5:            "1523504b38f0fae0d881d4b6554aac1b",
+		JA4:               "t13d1713h1_5b57614c22b0_6a3d802a7139",
 		ALPN:              []string{"http/1.1"},
 		HTTPVersion:       "HTTP/1.1",
 		CipherSuites:      []uint16{4865, 4866, 4867, 49195, 49199, 49196, 49200, 52393, 52392, 49161, 49171, 49162, 49172, 156, 157, 47, 53},
@@ -282,6 +287,9 @@ func TestClaudeCodeTLSClientHelloSpecMatches334Capture(t *testing.T) {
 	}
 	if actual.JA3 != fixture.JA3 || actual.JA3MD5 != fixture.JA3MD5 {
 		t.Fatalf("JA3 = %q (%s), want %q (%s)", actual.JA3, actual.JA3MD5, fixture.JA3, fixture.JA3MD5)
+	}
+	if actual.JA4 != fixture.JA4 {
+		t.Fatalf("JA4 = %q, want %q", actual.JA4, fixture.JA4)
 	}
 
 	transport, ok := newClaudeCodeRoundTripper("").(*http.Transport)
@@ -394,6 +402,7 @@ func TestClaudeCodeMessagesHeaderOrder_Issue8842_LowercaseAfterXApp(t *testing.T
 		"anthropic-dangerous-direct-browser-access",
 		"anthropic-version",
 		"x-app",
+		"x-claude-1p-request-class",
 		"x-claude-code-prompt-id",
 		"x-claude-code-request-class",
 		"x-claude-code-sandy-plover",
@@ -424,7 +433,7 @@ func TestClaudeCodeMessagesHeaderOrder_Issue8842_LowercaseAfterXApp(t *testing.T
 	rawReq := strings.Join([]string{
 		"POST /v1/messages?beta=true HTTP/1.1",
 		"Host: api.anthropic.com",
-		"User-Agent: claude-cli/2.1.321 (external, sdk-cli)",
+		"User-Agent: claude-cli/2.1.351 (external, sdk-cli)",
 		"Content-Length: 2",
 		"Accept: application/json",
 		"Authorization: Bearer test-token",
@@ -445,6 +454,7 @@ func TestClaudeCodeMessagesHeaderOrder_Issue8842_LowercaseAfterXApp(t *testing.T
 		"Anthropic-Dangerous-Direct-Browser-Access: true",
 		"Anthropic-Version: 2023-06-01",
 		"X-App: cli",
+		"X-Claude-1P-Request-Class: main",
 		"X-Client-Request-Id: 33333333-4444-4555-8666-777777777777",
 		"Connection: keep-alive",
 		"Accept-Encoding: gzip, deflate, br, zstd",
@@ -647,6 +657,7 @@ type claudeCodeClientHelloSummary struct {
 	KeyShareGroups      []uint16
 	JA3                 string
 	JA3MD5              string
+	JA4                 string
 }
 
 func captureClaudeCodeClientHello(t *testing.T) []byte {
@@ -806,5 +817,55 @@ func summarizeClaudeCodeClientHelloSpec(t *testing.T, spec *tls.ClientHelloSpec)
 	summary.JA3 = fmt.Sprintf("771,%s,%s,%s,%s", strings.Join(cipherStrings, "-"), strings.Join(extensionStrings, "-"), strings.Join(groupStrings, "-"), strings.Join(pointStrings, "-"))
 	digest := md5.Sum([]byte(summary.JA3)) // #nosec G401 -- JA3 requires MD5.
 	summary.JA3MD5 = hex.EncodeToString(digest[:])
+	summary.JA4 = computeClaudeCodeJA4(summary.CipherSuites, summary.ExtensionTypes, summary.SignatureAlgorithms, summary.ALPN, summary.SupportedVersions)
 	return summary
+}
+
+func computeClaudeCodeJA4(ciphers, extensions, sigAlgs []uint16, alpn []string, supportedVersions []uint16) string {
+	tlsVer := "12"
+	if slices.Contains(supportedVersions, tls.VersionTLS13) {
+		tlsVer = "13"
+	}
+	sni := "i"
+	if slices.Contains(extensions, 0) {
+		sni = "d"
+	}
+	alpnTag := "00"
+	if len(alpn) > 0 && len(alpn[0]) > 0 {
+		first := alpn[0]
+		alpnTag = string([]byte{first[0], first[len(first)-1]})
+	}
+
+	sortedCiphers := slices.Clone(ciphers)
+	slices.Sort(sortedCiphers)
+	cipherHex := make([]string, len(sortedCiphers))
+	for i, cipher := range sortedCiphers {
+		cipherHex[i] = fmt.Sprintf("%04x", cipher)
+	}
+	ja4B := sha256.Sum256([]byte(strings.Join(cipherHex, ",")))
+
+	sortedExts := make([]uint16, 0, len(extensions))
+	for _, ext := range extensions {
+		if ext == 0 || ext == 16 {
+			continue
+		}
+		sortedExts = append(sortedExts, ext)
+	}
+	slices.Sort(sortedExts)
+	extHex := make([]string, len(sortedExts))
+	for i, ext := range sortedExts {
+		extHex[i] = fmt.Sprintf("%04x", ext)
+	}
+	sigHex := make([]string, len(sigAlgs))
+	for i, sig := range sigAlgs {
+		sigHex[i] = fmt.Sprintf("%04x", sig)
+	}
+	ja4CInput := strings.Join(extHex, ",") + "_" + strings.Join(sigHex, ",")
+	ja4C := sha256.Sum256([]byte(ja4CInput))
+
+	return fmt.Sprintf("t%s%s%02d%02d%s_%s_%s",
+		tlsVer, sni, len(ciphers), len(extensions), alpnTag,
+		hex.EncodeToString(ja4B[:])[:12],
+		hex.EncodeToString(ja4C[:])[:12],
+	)
 }
