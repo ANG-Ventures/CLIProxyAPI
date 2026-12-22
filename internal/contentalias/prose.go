@@ -152,8 +152,7 @@ func (m *RequestMap) proseOriginal(alias string) (string, bool) {
 	case "w", "l", "t":
 		return e.Original, true
 	case "p":
-		// Original is tool NUL path NUL key (schema.go); the prose name is the key.
-		return e.Original[strings.LastIndexByte(e.Original, 0)+1:], true
+		return propertyKey(e.Original)
 	}
 	return "", false
 }

@@ -83,8 +83,10 @@ only word and literal symbols, so such a turn failed `unknown_prose_symbol` even
 though every token in it was in this session's map (dtlr, claude-opus-5-6 on CLI
 2.1.290: 4 of 8 tool turns, 2026-12-21). `proseOriginal` now restores a tool
 symbol to the caller's tool name and a property symbol to its key. A token shaped
-like a symbol that the map does not hold is still refused. Tests:
-`prose_tool_symbol_test.go`.
+like a symbol that the map does not hold is still refused. A key may be any JSON
+string, NUL included: `propertyOriginal` keeps tool, path and key apart, and a
+stored original that does not split into those three is refused too. Tests:
+`prose_tool_symbol_test.go`, `property_key_nul_test.go`.
 
 The caller then replays the restored text as history, so the way out has the
 inverse (`prose_replay.go`), for assistant messages only:
