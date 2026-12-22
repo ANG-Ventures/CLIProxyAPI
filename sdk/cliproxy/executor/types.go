@@ -474,7 +474,9 @@ type AttemptReceipt interface {
 
 type attemptReceiptContextKey struct{}
 
-// WithAttemptReceipt attaches the receipt from opts metadata to ctx (no-op when absent).
+// WithAttemptReceipt attaches the receipt from opts metadata to ctx (no-op when absent). It is
+// called on conductor entry and arms a receipt that supports it (Arm()), so only requests that
+// reach the conductor can answer served-by none.
 func WithAttemptReceipt(ctx context.Context, meta map[string]any) context.Context {
 	if len(meta) == 0 {
 		return ctx
@@ -482,6 +484,9 @@ func WithAttemptReceipt(ctx context.Context, meta map[string]any) context.Contex
 	receipt, ok := meta[AttemptReceiptMetadataKey].(AttemptReceipt)
 	if !ok || receipt == nil {
 		return ctx
+	}
+	if armer, okArm := receipt.(interface{ Arm() }); okArm {
+		armer.Arm()
 	}
 	if ctx == nil {
 		ctx = context.Background()

@@ -624,6 +624,53 @@ func TestWireIdentityLocalCountIsNotAnAttempt(t *testing.T) {
 	}
 }
 
+// The Count prepare site: credential preparation that touches the network and fails is not a
+// model attempt, so the failed count answers served-by none with no route id.
+func TestWireIdentityCountPrepareFailureIsNotAnAttempt(t *testing.T) {
+	rig := newSARig(t, "sa-count-prepfail-", nil)
+	exec := &saPrepareFailExecutor{CodexExecutor: runtimeexecutor.NewCodexExecutor(&config.Config{})}
+	rig.manager.RegisterExecutor(exec)
+	gin.SetMode(gin.TestMode)
+	e := gin.New()
+	e.Use(internallogging.CPATraceIDMiddleware())
+	e.POST("/v1/responses/input_tokens", func(c *gin.Context) {
+		meta := map[string]any{
+			cliproxyexecutor.AttemptReceiptMetadataKey: cliproxyexecutor.AttemptReceipt(internallogging.GinCPAAttemptReceipt(c)),
+		}
+		req := cliproxyexecutor.Request{Model: saModel, Payload: []byte(fmt.Sprintf(`{"model":%q,"input":"hello"}`, saModel))}
+		opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("openai-response"), Metadata: meta}
+		resp, err := rig.manager.ExecuteCount(context.WithValue(c.Request.Context(), "gin", c), []string{"codex"}, req, opts)
+		if err != nil {
+			writeSAError(c, err)
+			return
+		}
+		c.Data(http.StatusOK, "application/json", resp.Payload)
+	})
+	srv := httptest.NewServer(e)
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/v1/responses/input_tokens", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode < 400 {
+		t.Fatalf("status %d body %s", resp.StatusCode, body)
+	}
+	exec.mu.Lock()
+	prepares := exec.prepares
+	exec.mu.Unlock()
+	if prepares == 0 {
+		t.Fatal("credential preparation never ran")
+	}
+	if got := resp.Header.Get("x-pool-served-by"); got != "none" {
+		t.Fatalf("served-by %q, want none", got)
+	}
+	if got := resp.Header.Get("x-pool-route-id"); got != "" {
+		t.Fatalf("count credential preparation surfaced as route id %q", got)
+	}
+}
+
 func TestWireIdentityEarlyHeaderCommit(t *testing.T) {
 	enableIngest(t)
 	rig := newSARig(t, "sa-early-", nil)

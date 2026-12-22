@@ -371,10 +371,14 @@ func (h *BaseAPIHandler) preparePluginExecutorRequest(ctx context.Context, entry
 		req.Model = modelName
 		opts := grant.options
 		opts.ResponseFormat = sdktranslator.FromString(responseProtocol)
+		// A direct plugin dispatch never enters the conductor, so it carries no attempt
+		// receipt: its answers report no wire identity rather than an unproven served-by none.
+		delete(opts.Metadata, coreexecutor.AttemptReceiptMetadataKey)
 		grant.lifecycle.completion.Model = modelName
 		return req, opts, grant.lifecycle, nil
 	}
 	reqMeta := requestExecutionMetadata(ctx)
+	delete(reqMeta, coreexecutor.AttemptReceiptMetadataKey)
 	if execOptions.Path != "" {
 		reqMeta[coreexecutor.RequestPathMetadataKey] = execOptions.Path
 	}

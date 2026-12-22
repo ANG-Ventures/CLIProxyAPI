@@ -57,7 +57,10 @@ type cpaTraceState struct {
 	dispatchedID string
 }
 
-func (s *cpaTraceState) arm() {
+// Arm marks the request as executed through the conductor, so a non-2xx answer reports
+// served-by none. The conductor arms it on entry (executor.WithAttemptReceipt); a path that
+// never reaches the conductor (direct executor plugins) stays unarmed and emits nothing.
+func (s *cpaTraceState) Arm() {
 	if s == nil {
 		return
 	}
@@ -160,18 +163,19 @@ func GinCPATraceIDCallback(c *gin.Context) func(string) {
 
 // CPAAttemptReceipt receives attempt facts from the conductor (executor.AttemptReceipt).
 type CPAAttemptReceipt interface {
+	Arm()
 	Dispatched(attemptID string)
 	Served(authIndex, attemptID string)
 }
 
-// GinCPAAttemptReceipt returns the receipt the conductor reports attempts to. Creating it arms
-// the identity headers for this request. Safe after the Gin context is released.
+// GinCPAAttemptReceipt returns the receipt the conductor reports attempts to. Creating it does
+// not arm the identity headers; the conductor arms them when the request enters it. Safe after
+// the Gin context is released.
 func GinCPAAttemptReceipt(c *gin.Context) CPAAttemptReceipt {
 	state := ginCPATraceState(c)
 	if state == nil {
 		return nil
 	}
-	state.arm()
 	return state
 }
 

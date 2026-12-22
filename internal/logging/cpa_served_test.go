@@ -31,42 +31,50 @@ var (
 	ridB = strings.Repeat("b", 32)
 )
 
+// armedReceipt is the receipt as the conductor holds it: created by the handler, armed on
+// conductor entry (executor.WithAttemptReceipt).
+func armedReceipt(c *gin.Context) CPAAttemptReceipt {
+	r := GinCPAAttemptReceipt(c)
+	r.Arm()
+	return r
+}
+
 func TestWireIdentityHeaderContract(t *testing.T) {
 	cases := []struct {
 		name, wantServed, wantRoute string
 		h                           gin.HandlerFunc
 	}{
 		{"served 200 json", idxA, ridA, func(c *gin.Context) {
-			r := GinCPAAttemptReceipt(c)
+			r := armedReceipt(c)
 			r.Dispatched(ridA)
 			r.Served(idxA, ridA)
 			c.JSON(200, gin.H{"ok": true})
 		}},
 		{"served stream (Write before WriteHeader)", idxA, ridA, func(c *gin.Context) {
-			GinCPAAttemptReceipt(c).Served(idxA, ridA)
+			armedReceipt(c).Served(idxA, ridA)
 			c.Header("Content-Type", "text/event-stream")
 			_, _ = c.Writer.Write([]byte("data: x\n\n"))
 			c.Writer.Flush()
 		}},
 		{"retry switched seats: confirmed attempt wins", idxB, ridB, func(c *gin.Context) {
-			r := GinCPAAttemptReceipt(c)
+			r := armedReceipt(c)
 			r.Dispatched(ridA)
 			r.Dispatched(ridB)
 			r.Served(idxB, ridB)
 			c.JSON(200, gin.H{})
 		}},
 		{"no dispatch: none, route absent", "none", "", func(c *gin.Context) {
-			GinCPAAttemptReceipt(c)
+			armedReceipt(c)
 			c.JSON(503, gin.H{"error": "auth_unavailable"})
 		}},
 		{"all dispatched attempts failed: none + last dispatched route", "none", ridB, func(c *gin.Context) {
-			r := GinCPAAttemptReceipt(c)
+			r := armedReceipt(c)
 			r.Dispatched(ridA)
 			r.Dispatched(ridB)
 			c.JSON(429, gin.H{})
 		}},
 		{"2xx committed before confirm: absent, never none", "", "", func(c *gin.Context) {
-			r := GinCPAAttemptReceipt(c)
+			r := armedReceipt(c)
 			r.Dispatched(ridA)
 			c.Writer.WriteHeader(200)
 			c.Writer.WriteHeaderNow()
@@ -74,14 +82,18 @@ func TestWireIdentityHeaderContract(t *testing.T) {
 			_, _ = c.Writer.Write([]byte(": keepalive\n\n"))
 		}},
 		{"not armed (non-execution route)", "", "", func(c *gin.Context) { c.JSON(404, gin.H{}) }},
-		{"upstream/caller copies stripped", "none", "", func(c *gin.Context) {
+		{"receipt created, never reached the conductor (plugin dispatch) failed: absent", "", "", func(c *gin.Context) {
 			GinCPAAttemptReceipt(c)
+			c.JSON(502, gin.H{"error": "plugin failed"})
+		}},
+		{"upstream/caller copies stripped", "none", "", func(c *gin.Context) {
+			armedReceipt(c)
 			c.Header(CPAServedByHeader, "ffffffffffffffff")
 			c.Header(CPARouteIDHeader, strings.Repeat("e", 32))
 			c.JSON(502, gin.H{})
 		}},
 		{"unconfirmed 2xx: upstream copies stripped, nothing emitted", "", "", func(c *gin.Context) {
-			GinCPAAttemptReceipt(c)
+			armedReceipt(c)
 			c.Header(CPAServedByHeader, "ffffffffffffffff")
 			c.Header(CPARouteIDHeader, strings.Repeat("e", 32))
 			c.JSON(200, gin.H{})
@@ -92,27 +104,27 @@ func TestWireIdentityHeaderContract(t *testing.T) {
 			c.JSON(200, gin.H{})
 		}},
 		{"upstream copy stripped on served 200", idxA, ridA, func(c *gin.Context) {
-			GinCPAAttemptReceipt(c).Served(idxA, ridA)
+			armedReceipt(c).Served(idxA, ridA)
 			c.Header(CPAServedByHeader, "ffffffffffffffff")
 			c.Header(CPARouteIDHeader, strings.Repeat("e", 32))
 			c.JSON(200, gin.H{})
 		}},
 		{"non-hex/email index never emitted", "none", ridA, func(c *gin.Context) {
-			GinCPAAttemptReceipt(c).Served("user@example.com", ridA)
+			armedReceipt(c).Served("user@example.com", ridA)
 			c.JSON(200, gin.H{})
 		}},
 		{"uppercase index rejected, dashed uuid route dropped", "none", "", func(c *gin.Context) {
-			GinCPAAttemptReceipt(c).Served("0123456789ABCDEF", "11111111-2222-3333-4444-555555555555")
+			armedReceipt(c).Served("0123456789ABCDEF", "11111111-2222-3333-4444-555555555555")
 			c.JSON(200, gin.H{})
 		}},
 		{"confirmed then handler failed non-2xx: none + that attempt", "none", ridA, func(c *gin.Context) {
-			r := GinCPAAttemptReceipt(c)
+			r := armedReceipt(c)
 			r.Dispatched(ridA)
 			r.Served(idxA, ridA)
 			c.JSON(502, gin.H{"error": "stream closed before data"})
 		}},
 		{"malformed dispatched id ignored", "none", "", func(c *gin.Context) {
-			r := GinCPAAttemptReceipt(c)
+			r := armedReceipt(c)
 			r.Dispatched("not-hex\r\nx: y")
 			c.JSON(500, gin.H{})
 		}},
