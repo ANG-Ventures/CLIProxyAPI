@@ -17,19 +17,42 @@ type textDecoder struct {
 	// tolerant leaves an unknown symbol verbatim instead of failing the
 	// stream (WordCodec consumers; the Claude response path stays strict).
 	tolerant bool
+	// restored is the strict decoder's output so far and spans its tool and
+	// property symbols, for the replay memory (prose_replay.go). untracked is
+	// set once the block outgrows maxReplayText.
+	restored  []byte
+	spans     []proseSpan
+	untracked bool
 }
 
 func (d *textDecoder) flush() (string, error) {
-	var out string
-	var err error
-	if d.tolerant {
-		out, err = d.m.decodeValue(string(d.pending))
-	} else {
-		out, err = d.m.decodeToken(string(d.pending))
-	}
+	pending := string(d.pending)
 	d.pending = nil
 	d.symbol = false
-	return out, err
+	if d.tolerant {
+		return d.m.decodeValue(pending)
+	}
+	out, spans, err := d.m.decodeToken(pending)
+	if err != nil {
+		return "", err
+	}
+	if !d.untracked {
+		for _, s := range spans {
+			d.spans = append(d.spans, proseSpan{len(d.restored) + s.start, len(d.restored) + s.end, s.alias})
+		}
+	}
+	d.track(out)
+	return out, nil
+}
+func (d *textDecoder) track(out string) {
+	if d.tolerant || d.untracked {
+		return
+	}
+	if len(d.restored)+len(out) > maxReplayText {
+		d.restored, d.spans, d.untracked = nil, nil, true
+		return
+	}
+	d.restored = append(d.restored, out...)
 }
 func (d *textDecoder) feed(text string) (string, error) {
 	// Encode aliases inside backtick spans and resource tokens too (t_cb095320),
@@ -43,6 +66,7 @@ func (d *textDecoder) feed(text string) (string, error) {
 			}
 			out.WriteString(v)
 			out.WriteRune(r)
+			d.track(string(r))
 			continue
 		}
 		d.pending = utf8.AppendRune(d.pending, r)
@@ -54,6 +78,7 @@ func (d *textDecoder) feed(text string) (string, error) {
 					n--
 				}
 				out.Write(d.pending[:n])
+				d.track(string(d.pending[:n]))
 				d.pending = append(d.pending[:0], d.pending[n:]...)
 			}
 		}
@@ -63,4 +88,10 @@ func (d *textDecoder) feed(text string) (string, error) {
 	}
 	return out.String(), nil
 }
-func (d *textDecoder) finish() (string, error) { return d.flush() }
+func (d *textDecoder) finish() (string, error) {
+	out, err := d.flush()
+	if err == nil && !d.tolerant && !d.untracked {
+		d.m.rememberProse(string(d.restored), d.spans)
+	}
+	return out, err
+}

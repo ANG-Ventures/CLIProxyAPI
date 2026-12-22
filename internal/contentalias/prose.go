@@ -10,7 +10,11 @@ import (
 var codecPattern = regexp.MustCompile(`dpx_v1_[A-Za-z0-9_]*`)
 var decodePattern = regexp.MustCompile(`dpx_v1_[wl]_[0-9a-f]{24}|dpx_v1_[A-Za-z0-9_]*`)
 
-func (st *state) encodeText(text string) (string, error) {
+func (st *state) encodeText(text string) (string, error) { return st.encodeSpans(text, nil) }
+
+// encodeSpans is encodeText with each span (ascending, disjoint) replaced by its
+// alias. A span bounds the word runs on both sides of it.
+func (st *state) encodeSpans(text string, spans []proseSpan) (string, error) {
 	// Every word run is scanned: prose, backtick spans and resource-shaped
 	// tokens (paths, URLs, "subject:" prefixes) alike (t_cb095320). A run that
 	// CONTAINS a manifest word (hermes-agent, HERMES_KANBAN_TASK) is aliased as
@@ -29,7 +33,16 @@ func (st *state) encodeText(text string) (string, error) {
 			spellings[e.Original] = alias
 		}
 	}
-	for pos := 0; pos < len(text); {
+	for pos, whole := 0, text; pos < len(whole) || len(spans) > 0; {
+		text := whole
+		if len(spans) > 0 {
+			if pos == spans[0].start {
+				out.WriteString(spans[0].alias)
+				pos, spans = spans[0].end, spans[1:]
+				continue
+			}
+			text = whole[:spans[0].start]
+		}
 		// Escape source codec symbols once before spelling encoding, not recursively.
 		// Only try the regexp where the remainder starts with its literal prefix
 		// (t_129cf1ac): an unanchored FindStringIndex on text[pos:] scanned the whole
@@ -108,17 +121,28 @@ func (m *RequestMap) decodeValue(text string) (string, error) {
 		return alias
 	}), nil
 }
-func (m *RequestMap) decodeToken(text string) (string, error) {
-	var failure error
-	out := decodePattern.ReplaceAllStringFunc(text, func(alias string) string {
+
+// decodeToken restores text's symbols. The spans are where tool and property
+// symbols stood, as offsets into the restored text (prose_replay.go).
+func (m *RequestMap) decodeToken(text string) (string, []proseSpan, error) {
+	var out strings.Builder
+	var spans []proseSpan
+	pos := 0
+	for _, loc := range decodePattern.FindAllStringIndex(text, -1) {
+		alias := text[loc[0]:loc[1]]
 		original, ok := m.proseOriginal(alias)
 		if !ok {
-			failure = Error("unknown_prose_symbol")
-			return alias
+			return "", nil, Error("unknown_prose_symbol")
 		}
-		return original
-	})
-	return out, failure
+		out.WriteString(text[pos:loc[0]])
+		if kind := m.st.Symbols[alias].Kind; kind == "t" || kind == "p" {
+			spans = append(spans, proseSpan{out.Len(), out.Len() + len(original), alias})
+		}
+		out.WriteString(original)
+		pos = loc[1]
+	}
+	out.WriteString(text[pos:])
+	return out.String(), spans, nil
 }
 
 // proseOriginal is the caller's spelling of a symbol the model wrote in

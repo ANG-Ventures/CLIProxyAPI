@@ -177,8 +177,7 @@ func prepareOn(raw []byte, n *node, st state) ([]byte, *RequestMap, state, error
 		}
 		edits = append(edits, replace(name, tool.Alias))
 	}
-	encodeContent := func(content *node) error { return m.forwardContent(content, &st, &edits) }
-	if err := encodeContent(n.get("system")); err != nil {
+	if err := m.forwardContent(n.get("system"), &st, st.encodeText, &edits); err != nil {
 		return nil, nil, st, err
 	}
 	if messages := n.get("messages"); messages != nil {
@@ -186,7 +185,11 @@ func prepareOn(raw []byte, n *node, st state) ([]byte, *RequestMap, state, error
 			return nil, nil, st, Error("messages")
 		}
 		for _, message := range messages.items {
-			if err := encodeContent(message.get("content")); err != nil {
+			encode := st.encodeText
+			if message.get("role").str() == "assistant" {
+				encode = func(text string) (string, error) { return m.encodeAssistantText(&st, text) }
+			}
+			if err := m.forwardContent(message.get("content"), &st, encode, &edits); err != nil {
 				return nil, nil, st, err
 			}
 		}
@@ -203,12 +206,15 @@ func prepareOn(raw []byte, n *node, st state) ([]byte, *RequestMap, state, error
 	}
 	return wire, m, st, nil
 }
-func (m *RequestMap) forwardContent(n *node, st *state, edits *[]edit) error {
+
+// forwardContent aliases one content value. encodeProse maps its visible text:
+// st.encodeText, or encodeAssistantText for an assistant message.
+func (m *RequestMap) forwardContent(n *node, st *state, encodeProse func(string) (string, error), edits *[]edit) error {
 	if n == nil {
 		return nil
 	}
 	if n.kind == '"' {
-		return textEdit(n, st.encodeText, edits)
+		return textEdit(n, encodeProse, edits)
 	}
 	if n.kind != '[' {
 		return Error("content")
@@ -219,7 +225,7 @@ func (m *RequestMap) forwardContent(n *node, st *state, edits *[]edit) error {
 			if block.has("signature") {
 				continue
 			}
-			if err := textEdit(block.get("text"), st.encodeText, edits); err != nil {
+			if err := textEdit(block.get("text"), encodeProse, edits); err != nil {
 				return err
 			}
 		case "tool_reference", "tool_result", "tool_search_tool_result":
