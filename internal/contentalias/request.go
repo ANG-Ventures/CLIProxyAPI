@@ -121,6 +121,12 @@ func prepareOn(raw []byte, n *node, st state) ([]byte, *RequestMap, state, error
 			if strings.HasPrefix(name, "dpx_v1_") {
 				return nil, nil, st, Error("reserved_tool")
 			}
+			if st.rawNames {
+				if err := m.declareRaw(&st, tool, name, &edits); err != nil {
+					return nil, nil, st, err
+				}
+				continue
+			}
 			schemaNode := tool.get("input_schema")
 			if schemaNode == nil {
 				return nil, nil, st, Error("schema")
@@ -156,7 +162,7 @@ func prepareOn(raw []byte, n *node, st state) ([]byte, *RequestMap, state, error
 		}
 	}
 	for name, tool := range st.Tools {
-		if m.schemas[name] != nil {
+		if st.rawNames || m.schemas[name] != nil {
 			continue
 		}
 		root, err := parse(tool.Schema)
@@ -170,7 +176,7 @@ func prepareOn(raw []byte, n *node, st state) ([]byte, *RequestMap, state, error
 		}
 		m.schemas[name] = sc
 	}
-	if choice := n.get("tool_choice"); choice != nil && choice.get("type").str() == "tool" {
+	if choice := n.get("tool_choice"); choice != nil && !st.rawNames && choice.get("type").str() == "tool" {
 		name := choice.get("name")
 		tool, ok := st.Tools[name.str()]
 		if !ok || !m.allowed[name.str()] {
@@ -188,7 +194,7 @@ func prepareOn(raw []byte, n *node, st state) ([]byte, *RequestMap, state, error
 		for _, message := range messages.items {
 			encode := st.encodeText
 			keys := m.followMessage(&st, message)
-			if message.get("role").str() == "assistant" {
+			if message.get("role").str() == "assistant" && !st.rawNames {
 				encode = func(text string) (string, error) {
 					key := keys[0]
 					keys = keys[1:]
@@ -246,11 +252,13 @@ func (m *RequestMap) forwardContent(n *node, st *state, encodeProse func(string)
 			if block.has("signature") {
 				return Error("signed_tool_block")
 			}
-			alias, err := historyToolAlias(st, name.str())
-			if err != nil {
-				return err
+			if !st.rawNames {
+				alias, err := historyToolAlias(st, name.str())
+				if err != nil {
+					return err
+				}
+				*edits = append(*edits, replace(name, alias))
 			}
-			*edits = append(*edits, replace(name, alias))
 			if block.get("type").str() == "tool_use" {
 				input := block.get("input")
 				if input == nil || input.kind != '{' {

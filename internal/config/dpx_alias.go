@@ -23,6 +23,10 @@ type DPXContentAlias struct {
 	// entrypoint fits any lane in the set, and its wirelog row is labelled with
 	// the first lane (in this order) that admits it (t_bf75897d).
 	Lanes []string `yaml:"lanes" json:"lanes"`
+	// RawToolNames lists the lanes (as spelled in Lane/Lanes) whose requests keep
+	// tool names and schema property keys as the caller sent them; their prose is
+	// still aliased. Empty = names are aliased on every lane (t_d95416af).
+	RawToolNames []string `yaml:"raw-tool-names" json:"raw-tool-names"`
 	// Wirelog (site W1): when WirelogSpool is set, every upstream request of an
 	// alias-enabled daemon appends one digest-only v2 row to this file. The
 	// Studio unit keeps it in its RAM state dir and relays rows out.

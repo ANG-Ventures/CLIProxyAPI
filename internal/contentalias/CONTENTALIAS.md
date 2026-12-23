@@ -178,3 +178,31 @@ Tests: `tool_alias_v3_test.go`; `DPX_LIVE_MAPS=<dir> go test -run
 TestV3ToolMinPairwiseDistance ./internal/contentalias` re-prepares every live
 tool set under a v3 binding. The package suite runs on v3 by default
 (`DPX_TEST_MAP_VERSION=v1|v2` re-runs it on an older version).
+
+## Raw tool names (t_d95416af)
+
+`dpx-content-alias.raw-tool-names: [dtlx]` turns the tool-name and property-key
+slots off for the requests of the listed lanes (`Session.RawToolNames`,
+`toolnames.go`). Absent or empty, every lane aliases names as described above.
+The model then reads the names its prompt uses: with aliases only, Sonnet 5.6
+answered "I don't have a tool named `echo_probe`" on dtlr in 5 of 12 turns and
+in none on btpr (t_8de31998).
+
+Off for a request means:
+
+- `tools[]`, `tool_choice`, `tool_use`, `tool_reference` and schema keys go out as
+  the caller sent them, and come back as the model wrote them. No tool or property
+  symbol enters the map. `reserved_tool` still refuses a declared `dpx_v1_*` name.
+- System, message and tool_result text, tool and schema `description`/`title`,
+  and `tool_use` input values are aliased and restored as before. A manifest word
+  inside a tool name or key goes out as written.
+- Schemas are not compiled, so a schema the alias layer refuses
+  (`unsupported_schema`, `ambiguous_schema`, ...) is served.
+
+The switch can flip under a live map or transcript. The map only keeps its
+entries. A `dpx_v1_t_*` name in replayed history goes out as sent instead of
+being refused (`history_tool`); if the model copies it, prose passes it through and a call
+becomes `unknown_tool_N`, which the caller answers with its tool list. Turning
+the switch back on uses the stored aliases again. Each flip misses the prompt
+cache once per session, because `tools[]` changes. Tests: `toolnames_test.go`,
+`dpx_alias_raw_names_test.go` (the recorded btpr request).
