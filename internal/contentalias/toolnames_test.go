@@ -83,7 +83,7 @@ func TestRawToolNamesAcrossSwitchFlip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	known := m.st.Tools["exec"].Alias
+	known := m.st.Tools["Bash"].Alias
 	for name, alias := range map[string]string{"in the map": known, "from another unit": "dpx_v1_t_sauna_kayak"} {
 		s.RawToolNames = true
 		history := `{"tools":[{"name":"Bash","input_schema":{"type":"object","properties":{"command":{"type":"string"}}}}],"messages":[` +
@@ -106,8 +106,8 @@ func TestRawToolNamesAcrossSwitchFlip(t *testing.T) {
 		if err != nil || !bytes.Contains(out, []byte(`"name":"unknown_tool_1","input":{}`)) {
 			t.Fatalf("%s: err=%v out=%s", name, err, out)
 		}
-		out, err = m.RestoreJSON([]byte(`{"content":[{"type":"tool_use","id":"d","name":"exec","input":{"command":"ls"}}]}`))
-		if err != nil || !bytes.Contains(out, []byte(`"name":"exec","input":{"command":"ls"}`)) {
+		out, err = m.RestoreJSON([]byte(`{"content":[{"type":"tool_use","id":"d","name":"Bash","input":{"command":"ls"}}]}`))
+		if err != nil || !bytes.Contains(out, []byte(`"name":"Bash","input":{"command":"ls"}`)) {
 			t.Fatalf("%s: err=%v out=%s", name, err, out)
 		}
 	}
@@ -116,7 +116,7 @@ func TestRawToolNamesAcrossSwitchFlip(t *testing.T) {
 	s.RawToolNames = false
 	_, m, err = Prepare([]byte(requestFixture), s)
 	if err != nil || m.st.Tools["Bash"].Alias != known {
-		t.Fatalf("err=%v alias=%q want %q", err, m.st.Tools["exec"].Alias, known)
+		t.Fatalf("err=%v alias=%q want %q", err, m.st.Tools["Bash"].Alias, known)
 	}
 }
 
