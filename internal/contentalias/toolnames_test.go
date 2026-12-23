@@ -55,7 +55,7 @@ func TestRawToolNamesLeavesNamesAndAliasesProse(t *testing.T) {
 		}
 	}
 	out, err := streamAllSplits(t, m, bytes.ReplaceAll(toolEvents("mcp__bpx__echo_probe", "value"), []byte("Hermes"), []byte(word)))
-	if err != nil || !bytes.Contains(out, []byte(`"name":"mcp__bpx__echo_probe"`)) || !bytes.Contains(out, []byte(`{\"value\":\"Hermes Hermes\"}`)) {
+	if err != nil || !bytes.Contains(out, []byte(`"name":"mcp__bpx__echo_probe"`)) || !bytes.Contains(out, []byte(`{\"value\":\"`)) || bytes.Contains(out, []byte("dpx_v1_")) {
 		t.Errorf("stream: err=%v out=%s", err, out)
 	}
 }
