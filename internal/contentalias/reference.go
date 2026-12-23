@@ -3,6 +3,9 @@ package contentalias
 // referenceEdits visits only the native protocol's reference slots. In
 // particular it does not recurse into executable inputs or ordinary result data.
 func (m *RequestMap) referenceEdits(block *node, st *state, inverse bool, edits *[]edit) error {
+	if m.st.rawNames {
+		return nil
+	}
 	var refs []*node
 	switch block.get("type").str() {
 	case "tool_reference":

@@ -56,6 +56,8 @@ type state struct {
 	properties map[string]string
 	// tools indexes v3 tool names -> alias (not persisted).
 	tools map[string]string
+	// rawNames is Session.RawToolNames for this request (not persisted).
+	rawNames bool
 }
 type envelope struct {
 	Payload  json.RawMessage
@@ -65,6 +67,9 @@ type Session struct {
 	dir      string
 	binding  Binding
 	manifest Manifest
+	// RawToolNames sends tool names and schema property keys as the caller
+	// wrote them; prose stays aliased (toolnames.go). Set it before Prepare.
+	RawToolNames bool
 	// mu guards lockWait only; it is never held across store work.
 	mu sync.Mutex
 	// lockWait sums the time this session spent waiting for the store flock
@@ -275,6 +280,7 @@ func (s *Session) decodeMap(raw []byte) (state, []byte, error) {
 			return st, nil, Error("store_schema")
 		}
 	}
+	st.rawNames = s.RawToolNames
 	return st, env.Payload, nil
 }
 func (s *Session) save(st state) error {
