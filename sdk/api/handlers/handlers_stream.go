@@ -542,6 +542,10 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 		return nil, nil, errChan
 	}
 	reqMeta := requestExecutionMetadata(ctx)
+	if execOptions.InternalSource {
+		// A plugin's nested model call must never write to the outer request's wire receipt.
+		delete(reqMeta, coreexecutor.AttemptReceiptMetadataKey)
+	}
 	if execOptions.Path != "" {
 		reqMeta[coreexecutor.RequestPathMetadataKey] = execOptions.Path
 	}

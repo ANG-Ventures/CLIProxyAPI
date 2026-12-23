@@ -2343,7 +2343,10 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 				continue
 			}
 			m.MarkResult(execCtx, result)
-			publishServedAttempt(execCtx, execOpts.Metadata, auth)
+			// A local answer (e.g. a compaction-plugin takeover) reached no upstream: not a served attempt.
+			if cliproxyexecutor.UpstreamAttempted(execCtx) {
+				publishServedAttempt(execCtx, execOpts.Metadata, auth)
+			}
 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)
 			rewriteForceMappedResponse(&resp, attemptAliasResult)
 			return resp, nil

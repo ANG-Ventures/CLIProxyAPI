@@ -671,6 +671,76 @@ func TestWireIdentityCountPrepareFailureIsNotAnAttempt(t *testing.T) {
 	}
 }
 
+// saLocalAnswerExecutor answers locally with no upstream call, the way a full compaction-plugin
+// takeover does inside a built-in executor.
+type saLocalAnswerExecutor struct {
+	*runtimeexecutor.CodexExecutor
+	mu    sync.Mutex
+	calls int
+}
+
+// ForAPIKey keeps the api-key seats on this executor instead of a fresh codex executor.
+func (e *saLocalAnswerExecutor) ForAPIKey() cliproxyauth.ProviderExecutor { return e }
+
+func (e *saLocalAnswerExecutor) answered() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.calls
+}
+
+func (e *saLocalAnswerExecutor) Execute(_ context.Context, _ *cliproxyauth.Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	e.mu.Lock()
+	e.calls++
+	e.mu.Unlock()
+	return cliproxyexecutor.Response{Payload: []byte(saCompleted)}, nil
+}
+
+func (e *saLocalAnswerExecutor) ExecuteStream(_ context.Context, _ *cliproxyauth.Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+	e.mu.Lock()
+	e.calls++
+	e.mu.Unlock()
+	chunks := make(chan cliproxyexecutor.StreamChunk, 2)
+	chunks <- cliproxyexecutor.StreamChunk{Payload: []byte("data: " + saCreated + "\n\n")}
+	chunks <- cliproxyexecutor.StreamChunk{Payload: []byte("data: " + saCompleted + "\n\n")}
+	close(chunks)
+	return &cliproxyexecutor.StreamResult{Chunks: chunks}, nil
+}
+
+// A local takeover answers 2xx without reaching an upstream: no seat served it, so the answer
+// names no seat and carries no route id, and no usage row is written.
+func TestWireIdentityLocalTakeoverIsNotAnAttempt(t *testing.T) {
+	enableIngest(t)
+	for _, stream := range []bool{false, true} {
+		name := map[bool]string{false: "nonstream", true: "stream"}[stream]
+		t.Run(name, func(t *testing.T) {
+			exec := &saLocalAnswerExecutor{CodexExecutor: runtimeexecutor.NewCodexExecutor(&config.Config{})}
+			rig := newSARig(t, "sa-takeover-"+name+"-", nil)
+			rig.manager.RegisterExecutor(exec)
+			out := rig.do(t, stream, false, saModel, 0)
+			assertNoForbidden(t, out.Headers, false)
+			if out.Status != http.StatusOK {
+				t.Fatalf("status %d body %s", out.Status, out.Body)
+			}
+			if exec.answered() == 0 {
+				t.Fatalf("local-answer executor never ran (upstream hits %v)", rig.hits)
+			}
+			if got, route := out.Headers.Get("x-pool-served-by"), out.Headers.Get("x-pool-route-id"); got != "" || route != "" {
+				t.Fatalf("local takeover reported as served attempt: served-by %q (seat %q) route %q", got, rig.indexes[got], route)
+			}
+			if len(out.Records) != 0 || len(out.Ingested) != 0 {
+				t.Fatalf("local takeover produced usage rows: %v", out.Records)
+			}
+			rig.hitsMu.Lock()
+			hits := len(rig.hits)
+			rig.hitsMu.Unlock()
+			if hits != 0 {
+				t.Fatalf("local takeover reached upstream: %v", rig.hits)
+			}
+			rig.receipt("local_takeover_"+name, stream, out, "executor answered locally (compaction takeover) with no upstream call: 2xx, no seat named, no route id, zero usage rows")
+		})
+	}
+}
+
 func TestWireIdentityEarlyHeaderCommit(t *testing.T) {
 	enableIngest(t)
 	rig := newSARig(t, "sa-early-", nil)

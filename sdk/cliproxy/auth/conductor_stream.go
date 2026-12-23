@@ -1498,7 +1498,10 @@ func (m *Manager) executeStreamWithModelPoolAndAttemptHook(ctx context.Context, 
 
 		syncActiveAuth()
 		attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, execModel, aliasResult)
-		publishServedAttempt(execCtx, execOpts.Metadata, auth)
+		// A local answer (e.g. a compaction-plugin takeover) reached no upstream: not a served attempt.
+		if cliproxyexecutor.UpstreamAttempted(execCtx) {
+			publishServedAttempt(execCtx, execOpts.Metadata, auth)
+		}
 		handoffCancel := cancelAttempt
 		cancelAttempt = nil
 		handoffAuth := auth.Clone()
