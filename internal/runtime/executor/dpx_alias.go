@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -87,7 +88,8 @@ func (e *ClaudeExecutor) prepareDPXAlias(ctx context.Context, raw []byte, opts e
 	}
 	// The lane gate runs even when aliasing is off (a re-sign-only d-family
 	// unit still admits only the entrypoints its lanes declare, t_40200f8a).
-	if _, reason := helps.ResolveDPXRequestLane(cfg.EffectiveLanes(), raw, userAgent); reason != "" {
+	lane, reason := helps.ResolveDPXRequestLane(cfg.EffectiveLanes(), raw, userAgent)
+	if reason != "" {
 		return ctx, nil, nil, contentalias.Error(reason)
 	}
 	if !e.dpxAliasEnabled() {
@@ -98,6 +100,7 @@ func (e *ClaudeExecutor) prepareDPXAlias(ctx context.Context, raw []byte, opts e
 	if err != nil {
 		return ctx, nil, nil, err
 	}
+	session.RawToolNames = lane != "" && slices.Contains(cfg.RawToolNames, lane)
 	wire, m, err := contentalias.Prepare(raw, session)
 	ctx = helps.WithDPXPrepareTiming(ctx, helps.DPXPrepareTiming{Total: time.Since(start), LockWait: session.LockWait()})
 	return ctx, wire, m, err

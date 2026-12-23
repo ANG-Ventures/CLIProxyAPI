@@ -146,7 +146,7 @@ func (m *RequestMap) decodeToken(text string) (string, []proseSpan, error) {
 func (m *RequestMap) proseOriginal(alias string) (string, bool) {
 	e, ok := m.st.Symbols[alias]
 	if !ok {
-		return "", false
+		return alias, m.st.rawNames && nameAlias(alias)
 	}
 	switch e.Kind {
 	case "w", "l", "t":
