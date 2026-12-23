@@ -60,6 +60,23 @@ func TestRawToolNamesLeavesNamesAndAliasesProse(t *testing.T) {
 	}
 }
 
+// t_63b7137c: a dependencies map is keyed by property name, so an entry keyed
+// "default" or "enum" is a schema, not literal data. An array entry is names.
+func TestRawToolNamesDependenciesKeyedByLiteralKeyword(t *testing.T) {
+	s := rawNamesSession(t)
+	word := symbol(s.binding, "w", "Hermes")
+	const request = `{"tools":[{"name":"t","input_schema":{"type":"object","dependencies":{` +
+		`"default":{"description":"PROSE default","default":"Hermes"},"enum":{"description":"PROSE enum"},` +
+		`"const":["Hermes"],"x":["Hermes"]}}}],"messages":[{"role":"user","content":"hi"}]}`
+	wire, _, err := Prepare([]byte(strings.ReplaceAll(request, "PROSE", "Hermes")), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.ReplaceAll(request, "PROSE", word); string(wire) != want {
+		t.Fatalf("wire:\n got %s\nwant %s", wire, want)
+	}
+}
+
 // Prose symbols do not depend on the switch.
 func TestRawToolNamesProseMatchesAliased(t *testing.T) {
 	const raw = `{"system":"Hermes hermes-agent dpx_v1_literal","messages":[{"role":"user","content":"see /srv/Hermes/x and openclaw"}]}`

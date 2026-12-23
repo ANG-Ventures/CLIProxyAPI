@@ -41,8 +41,9 @@ func schemaProse(n *node, encode func(string) (string, error), edits *[]edit) er
 		switch f.key.text {
 		case "const", "enum", "default", "example", "examples":
 			continue
-		case "properties", "patternProperties", "dependentSchemas", "$defs", "definitions":
+		case "properties", "patternProperties", "dependentSchemas", "dependencies", "$defs", "definitions":
 			// Keyed by name: a property called "description" or "default" is a schema.
+			// A dependencies entry may also be an array of names, which holds no prose.
 			children = children[:0]
 			for _, member := range f.value.fields {
 				children = append(children, member.value)
