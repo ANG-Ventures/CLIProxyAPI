@@ -600,7 +600,7 @@ func (e *AntigravityExecutor) ensureAICodeAccessTokenWithRejectedAndFlags(ctx co
 		result, errDo, shared := sfRes.Val, sfRes.Err, sfRes.Shared
 		if errDo != nil {
 			if !errors.Is(errDo, errAICodeScopeMissing) && !errors.Is(errDo, errAntigravity401UnchangedToken) {
-				cliproxyexecutor.MarkUpstreamAttempt(ctx)
+				cliproxyexecutor.MarkUpstreamCredentialAttempt(ctx)
 			}
 			return "", errDo
 		}
@@ -1290,7 +1290,7 @@ func (e *AntigravityExecutor) refreshTokenWithOptions(ctx context.Context, auth 
 		// before the group call). Attribute it as an upstream attempt on THIS
 		// request's tracker so concurrent callers sharing the flight each record
 		// the upstream failure on their own tracker, not just the leader's.
-		cliproxyexecutor.MarkUpstreamAttempt(requestCtx)
+		cliproxyexecutor.MarkUpstreamCredentialAttempt(requestCtx)
 		return auth, errRefresh
 	}
 	tokenResp, ok := result.(*antigravityTokenRefreshData)
@@ -1563,12 +1563,12 @@ func (e *AntigravityExecutor) fetchAntigravityProjectIDWithTier(ctx context.Cont
 	tracedClient := helps.WithAntigravityHTTPClientTrace(httpClient, auth, "project_discovery")
 	projectID, paidTierID, errFetch := antigravity.NewAntigravityAuth(e.cfg, tracedClient).FetchProjectIDWithTier(acquisitionCtx, token)
 	if errFetch != nil {
-		cliproxyexecutor.MarkUpstreamAttempt(ctx)
+		cliproxyexecutor.MarkUpstreamCredentialAttempt(ctx)
 		return "", "", errFetch
 	}
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
-		cliproxyexecutor.MarkUpstreamAttempt(ctx)
+		cliproxyexecutor.MarkUpstreamCredentialAttempt(ctx)
 	}
 	return projectID, strings.TrimSpace(paidTierID), nil
 }
@@ -1667,7 +1667,7 @@ func (e *AntigravityExecutor) discoverProjectIDForV1Internal(ctx context.Context
 	}
 	flightRes, hasFlightRes := sfRes.Val.(antigravityProjectDiscoveryFlightResult)
 	if hasFlightRes && flightRes.upstreamAttempted {
-		cliproxyexecutor.MarkUpstreamAttempt(ctx)
+		cliproxyexecutor.MarkUpstreamCredentialAttempt(ctx)
 	}
 	if sfRes.Err != nil {
 		return "", sfRes.Err
