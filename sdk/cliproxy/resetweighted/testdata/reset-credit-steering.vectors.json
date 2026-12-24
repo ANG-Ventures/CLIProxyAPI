@@ -1,6 +1,6 @@
 {
-  "_doc": "Golden vectors for the reset-credit steering rule (credit_urgency). ONE definition for the Claude relay (claude_pool_lib.credit_urgency_detail) and the cpa reset-weighted-scheduler plugin (sdk/cliproxy/resetweighted/credit.go). Both test suites load this file and assert every row. Spec: plans/2026-11-02_cpa-openai-credit-steering-parity-SPEC.md. Rules file: config/reset-credit-steering.json.",
-  "rules": {"steer_window_h": 336, "natural_reset_floor_h": 72, "state_max_age_h": 3, "weight_default": 1.0},
+  "_doc": "Golden vectors for the reset-credit steering rule (credit_urgency). ONE definition for the Claude relay (claude_pool_lib.credit_urgency_detail) and the cpa reset-weighted-scheduler plugin (sdk/cliproxy/resetweighted/credit.go). Both test suites load this file and assert every row. Spec: plans/2026-11-02_cpa-openai-credit-steering-parity-SPEC.md. Rules file: config/reset-credit-steering.json. credit_boost and the two near_expiry_* rules are Claude relay only (t_13a50f76); the Go suite ignores those keys.",
+  "rules": {"steer_window_h": 336, "natural_reset_floor_h": 72, "state_max_age_h": 3, "weight_default": 1.0, "near_expiry_boost": 6.0, "near_expiry_full_h": 0},
   "now": "2026-11-02T14:00:00Z",
   "cases": [
     {"name": "credit in 4 days, reset in 100 h", "credit": {"usable": 1, "expires_at": "2026-11-06T14:00:00Z"}, "hrs_to_reset": 100, "state_age_h": 0.5, "weight": 1.0, "credit_urgency": 0.714286, "reason": "ok"},
@@ -18,6 +18,11 @@
     {"name": "natural reset 71 h (below floor)", "credit": {"usable": 1, "expires_at": "2026-11-06T14:00:00Z"}, "hrs_to_reset": 71, "state_age_h": 0.5, "weight": 1.0, "credit_urgency": 0.0, "reason": "natural_reset_lt_72h"},
     {"name": "natural reset exactly 72 h (at floor, allowed)", "credit": {"usable": 1, "expires_at": "2026-11-06T14:00:00Z"}, "hrs_to_reset": 72, "state_age_h": 0.5, "weight": 1.0, "credit_urgency": 0.714286, "reason": "ok"},
     {"name": "weight 0 (off)", "credit": {"usable": 1, "expires_at": "2026-11-06T14:00:00Z"}, "hrs_to_reset": 100, "state_age_h": 0.5, "weight": 0.0, "credit_urgency": 0.0, "reason": "weight_off"},
-    {"name": "credit in 1 h (almost 1)", "credit": {"usable": 1, "expires_at": "2026-11-02T15:00:00Z"}, "hrs_to_reset": 100, "state_age_h": 0.5, "weight": 1.0, "credit_urgency": 0.997024, "reason": "ok"}
+    {"name": "credit in 1 h (almost 1)", "credit": {"usable": 1, "expires_at": "2026-11-02T15:00:00Z"}, "hrs_to_reset": 100, "state_age_h": 0.5, "weight": 1.0, "credit_urgency": 0.997024, "reason": "ok"},
+    {"name": "near-expiry boost: 7 d", "credit": {"usable": 1, "expires_at": "2026-11-09T14:00:00Z"}, "hrs_to_reset": 100, "state_age_h": 0.5, "weight": 1.0, "credit_urgency": 0.5, "credit_boost": 2.25, "reason": "ok"},
+    {"name": "near-expiry boost: 72 h", "credit": {"usable": 1, "expires_at": "2026-11-05T14:00:00Z"}, "hrs_to_reset": 100, "state_age_h": 0.5, "weight": 1.0, "credit_urgency": 0.785714, "credit_boost": 4.086735, "reason": "ok"},
+    {"name": "near-expiry boost: 48 h", "credit": {"usable": 1, "expires_at": "2026-11-04T14:00:00Z"}, "hrs_to_reset": 100, "state_age_h": 0.5, "weight": 1.0, "credit_urgency": 0.857143, "credit_boost": 4.673469, "reason": "ok"},
+    {"name": "near-expiry boost: 24 h", "credit": {"usable": 1, "expires_at": "2026-11-03T14:00:00Z"}, "hrs_to_reset": 100, "state_age_h": 0.5, "weight": 1.0, "credit_urgency": 0.928571, "credit_boost": 5.311224, "reason": "ok"},
+    {"name": "near-expiry boost: 6 h", "credit": {"usable": 1, "expires_at": "2026-11-02T20:00:00Z"}, "hrs_to_reset": 100, "state_age_h": 0.5, "weight": 1.0, "credit_urgency": 0.982143, "credit_boost": 5.823023, "reason": "ok"}
   ]
 }
