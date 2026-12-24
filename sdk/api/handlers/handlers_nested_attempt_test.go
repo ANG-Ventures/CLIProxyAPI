@@ -11,7 +11,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
-	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 )
 
 // nestedExecutor is a conductor-managed executor (as a plugin executor with credentials is) whose
@@ -33,18 +32,18 @@ func (e *nestedExecutor) ShouldPrepareRequestAuth(*coreauth.Auth) bool { return 
 func (e *nestedExecutor) PrepareRequestAuth(ctx context.Context, auth *coreauth.Auth) (*coreauth.Auth, error) {
 	if auth.ID == e.seatB {
 		e.preparedInsideNest = true
-		e.nestedPrepareID = coreusage.AttemptIDFromContext(ctx)
+		e.nestedPrepareID = coreexecutor.AttemptIDFromContext(ctx)
 	}
 	return auth, nil
 }
 
 func (e *nestedExecutor) run(ctx context.Context, auth *coreauth.Auth, stream bool) error {
 	if auth.ID == e.seatB {
-		e.nestedID = coreusage.AttemptIDFromContext(ctx)
+		e.nestedID = coreexecutor.AttemptIDFromContext(ctx)
 		coreexecutor.MarkUpstreamAttempt(ctx)
 		return nil
 	}
-	e.outerID = coreusage.AttemptIDFromContext(ctx)
+	e.outerID = coreexecutor.AttemptIDFromContext(ctx)
 	if e.dispatches {
 		coreexecutor.MarkUpstreamAttempt(ctx)
 	}

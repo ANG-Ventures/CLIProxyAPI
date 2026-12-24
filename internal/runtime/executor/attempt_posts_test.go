@@ -1,85 +1,132 @@
 package executor_test
 
 import (
-	"io"
 	"net/http"
-	"strings"
+	"regexp"
 	"sync"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
-	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/redisqueue"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
+
+var attemptIDRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+type upstreamPost struct{ id, seat, encoding string }
 
 // postLog records the attempt id in force at each upstream POST.
 type postLog struct {
-	mu  sync.Mutex
-	ids []string
+	mu    sync.Mutex
+	posts []upstreamPost
 }
 
 func (l *postLog) add(req *http.Request) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.ids = append(l.ids, coreusage.AttemptIDFromContext(req.Context()))
-	return len(l.ids)
+	l.posts = append(l.posts, upstreamPost{
+		id: cliproxyexecutor.AttemptIDFromContext(req.Context()), seat: seatOf(req), encoding: req.Header.Get("Content-Encoding"),
+	})
+	return len(l.posts)
 }
 
-func (l *postLog) all() []string {
+// requireNamed asserts that every upstream POST had its own attempt id and that the answer names
+// the POST at index served: its id as route id, and its seat (or none for a failed answer).
+func (l *postLog) requireNamed(t *testing.T, rig *rowsRig, header http.Header, posts, served int, ok bool) {
+	t.Helper()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return append([]string(nil), l.ids...)
-}
-
-func requireDistinctPostIDs(t *testing.T, ids []string, want int) {
-	t.Helper()
-	if len(ids) != want {
-		t.Fatalf("upstream POSTs = %d, want %d", len(ids), want)
+	if len(l.posts) != posts {
+		t.Fatalf("upstream POSTs = %+v, want %d", l.posts, posts)
 	}
 	seen := map[string]bool{}
-	for _, id := range ids {
-		if !rowsAttemptRE.MatchString(id) || seen[id] {
-			t.Fatalf("upstream POSTs do not each have their own attempt id: %v", ids)
+	for _, post := range l.posts {
+		if !attemptIDRE.MatchString(post.id) || seen[post.id] {
+			t.Fatalf("upstream POSTs do not each have their own attempt id: %+v", l.posts)
 		}
-		seen[id] = true
+		seen[post.id] = true
+	}
+	if route := header.Get("x-pool-route-id"); route != l.posts[served].id {
+		t.Fatalf("x-pool-route-id = %q, want POST %d of %+v", route, served, l.posts)
+	}
+	servedBy := header.Get("x-pool-served-by")
+	if !ok {
+		if servedBy != "none" {
+			t.Fatalf("x-pool-served-by = %q on a failed answer, want none", servedBy)
+		}
+		return
+	}
+	if seat := rig.seats[servedBy]; seat == "" || (seat != l.posts[served].seat && l.posts[served].seat != "refreshed") {
+		t.Fatalf("x-pool-served-by = %q (seat %q), want the seat of %+v", servedBy, seat, l.posts[served])
 	}
 }
 
-// A rejected zstd body is sent again as plaintext: two POSTs, two attempt ids. The header and the
-// single usage row name the POST that decided the answer.
-func TestAttemptPostsCompressionFallbackMintsAnIDPerPost(t *testing.T) {
-	for _, stream := range []bool{false, true} {
-		for _, served := range []bool{true, false} {
-			t.Run(streamName(stream)+map[bool]string{true: "/served", false: "/failed"}[served], func(t *testing.T) {
-				cfg := &config.Config{}
-				cfg.Codex.UpstreamRequestCompression = true
+// The answer names the seat and the POST that served it, also when usage statistics are off.
+func TestAttemptPostsServedAnswerNamesItsPost(t *testing.T) {
+	for _, statistics := range []bool{true, false} {
+		for _, stream := range []bool{false, true} {
+			t.Run(map[bool]string{true: "statistics on/", false: "statistics off/"}[statistics]+streamName(stream), func(t *testing.T) {
 				posts := &postLog{}
-				var encodings []string
-				rig := newRowsRig(t, cfg, func(req *http.Request) (*http.Response, error) {
-					encodings = append(encodings, req.Header.Get("Content-Encoding"))
-					if posts.add(req) == 1 {
-						return reply(req, http.StatusBadRequest, "application/json", io.NopCloser(strings.NewReader(`{"error":{"message":"bad encoding"}}`))), nil
-					}
-					if !served {
-						return reply(req, http.StatusBadRequest, "application/json", io.NopCloser(strings.NewReader(`{"error":{"message":"bad request","type":"invalid_request_error"}}`))), nil
+				rig := newRowsRig(t, &config.Config{}, func(req *http.Request) (*http.Response, error) {
+					posts.add(req)
+					return sse(req, rowsCreated, rowsDelta, rowsCompleted), nil
+				})
+				redisqueue.SetUsageStatisticsEnabled(statistics)
+				posts.requireNamed(t, rig, rig.answer(rowsModel, stream, http.StatusOK), 1, 0, true)
+			})
+		}
+	}
+}
+
+// A retry on another seat names the seat and POST that answered; when both fail, the last POST.
+func TestAttemptPostsRetryAcrossSeatsNamesTheAnsweringPost(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, ok := range []bool{true, false} {
+			t.Run(streamName(stream)+map[bool]string{true: "/served", false: "/failed"}[ok], func(t *testing.T) {
+				posts := &postLog{}
+				rig := newRowsRig(t, &config.Config{}, func(req *http.Request) (*http.Response, error) {
+					if posts.add(req) == 1 || !ok {
+						return rateLimited(req), nil
 					}
 					return sse(req, rowsCreated, rowsDelta, rowsCompleted), nil
 				})
-				resp, err := rig.post(t.Context(), stream)
-				if err != nil {
-					t.Fatal(err)
+				status := map[bool]int{true: http.StatusOK, false: http.StatusTooManyRequests}[ok]
+				posts.requireNamed(t, rig, rig.answer(rowsModel, stream, status), 2, 1, ok)
+				if posts.posts[0].seat != rowsSeatA || posts.posts[1].seat != rowsSeatB {
+					t.Fatalf("seats = %+v", posts.posts)
 				}
-				body := readAll(t, resp)
-				if (resp.StatusCode == http.StatusOK) != served {
-					t.Fatalf("status %d: %s", resp.StatusCode, body)
-				}
-				if len(encodings) != 2 || encodings[0] != "zstd" || encodings[1] != "" {
-					t.Fatalf("wire encodings = %q, want zstd then plaintext", encodings)
-				}
-				ids := posts.all()
-				requireDistinctPostIDs(t, ids, 2)
-				row := requireOneAttemptRow(t, rig.rows(), 1, resp.Header.Get("x-pool-route-id"))
-				if row.AttemptID != ids[1] || row.Failed == served {
-					t.Fatalf("row %+v does not describe the second POST %s", row, ids[1])
+			})
+		}
+	}
+}
+
+// A rejected zstd body is sent again as plaintext: two POSTs, two attempt ids. The header names
+// the POST that decided the answer.
+func TestAttemptPostsCompressionFallbackMintsAnIDPerPost(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		encodings []string
+		ok        bool
+	}{
+		{"first body accepted", []string{"zstd"}, true},
+		{"first rejected, second accepted", []string{"zstd", ""}, true},
+		{"both rejected", []string{"zstd", ""}, false},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(tc.name+"/"+streamName(stream), func(t *testing.T) {
+				posts := &postLog{}
+				rig := newRowsRig(t, compressed(), func(req *http.Request) (*http.Response, error) {
+					if posts.add(req) == len(tc.encodings) && tc.ok {
+						return sse(req, rowsCreated, rowsDelta, rowsCompleted), nil
+					}
+					return jsonReply(req, http.StatusBadRequest, `{"error":{"message":"bad request","type":"invalid_request_error"}}`), nil
+				})
+				status := map[bool]int{true: http.StatusOK, false: http.StatusBadRequest}[tc.ok]
+				posts.requireNamed(t, rig, rig.answer(rowsModel, stream, status), len(tc.encodings), len(tc.encodings)-1, tc.ok)
+				for i, want := range tc.encodings {
+					if posts.posts[i].encoding != want {
+						t.Fatalf("wire encodings = %+v, want %q", posts.posts, tc.encodings)
+					}
 				}
 			})
 		}
@@ -87,32 +134,21 @@ func TestAttemptPostsCompressionFallbackMintsAnIDPerPost(t *testing.T) {
 }
 
 // The conductor runs the executor again in the same attempt context after a 401 refresh. Each run
-// is its own POST and publishes its own row.
+// is its own POST.
 func TestAttemptPostsUnauthorizedRefreshMintsAnIDPerPost(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(streamName(stream), func(t *testing.T) {
 			posts := &postLog{}
 			rig := newRowsRig(t, &config.Config{}, func(req *http.Request) (*http.Response, error) {
 				if posts.add(req) == 1 {
-					return reply(req, http.StatusUnauthorized, "application/json", io.NopCloser(strings.NewReader(`{"error":{"message":"expired","code":"token_expired"}}`))), nil
+					return jsonReply(req, http.StatusUnauthorized, `{"error":{"message":"expired","code":"token_expired"}}`), nil
 				}
 				return sse(req, rowsCreated, rowsDelta, rowsCompleted), nil
 			})
-			resp, err := rig.post(t.Context(), stream)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if body := readAll(t, resp); resp.StatusCode != http.StatusOK {
-				t.Fatalf("status %d: %s", resp.StatusCode, body)
-			}
-			ids := posts.all()
-			requireDistinctPostIDs(t, ids, 2)
-			rows := rig.rows()
-			if len(rows) != 2 || rows[0].AttemptID != ids[0] || !rows[0].Failed || rows[1].AttemptID != ids[1] || rows[1].Failed {
-				t.Fatalf("rows %+v do not match POSTs %v", rows, ids)
-			}
-			if route := resp.Header.Get("x-pool-route-id"); route != ids[1] {
-				t.Fatalf("x-pool-route-id = %s, want the serving POST %s", route, ids[1])
+			header := rig.answer(rowsModel, stream, http.StatusOK)
+			posts.requireNamed(t, rig, header, 2, 1, true)
+			if got := rig.seats[header.Get("x-pool-served-by")]; got != rowsSeatA || posts.posts[1].seat != "refreshed" {
+				t.Fatalf("served by %q after posts %+v, want seat A with its refreshed token", got, posts.posts)
 			}
 		})
 	}
