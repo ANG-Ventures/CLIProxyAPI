@@ -22,15 +22,24 @@ type receiptFailingPluginHost struct {
 	called     bool
 }
 
+func carriesReceipt(ctx context.Context, meta map[string]any) bool {
+	for _, value := range meta {
+		if _, ok := value.(coreexecutor.AttemptReceipt); ok {
+			return true
+		}
+	}
+	return coreexecutor.AttemptReceiptFromContext(ctx) != nil || coreexecutor.AttemptIDFromContext(ctx) != ""
+}
+
 func (h *receiptFailingPluginHost) ExecutePluginExecutor(ctx context.Context, pluginID string, req coreexecutor.Request, opts coreexecutor.Options) (coreexecutor.Response, error) {
 	h.called = true
-	_, h.sawReceipt = opts.Metadata[coreexecutor.AttemptReceiptMetadataKey]
+	h.sawReceipt = carriesReceipt(ctx, opts.Metadata)
 	return coreexecutor.Response{}, errors.New("plugin upstream failed")
 }
 
 func (h *receiptFailingPluginHost) ExecutePluginExecutorStream(ctx context.Context, pluginID string, req coreexecutor.Request, opts coreexecutor.Options) (*coreexecutor.StreamResult, error) {
 	h.called = true
-	_, h.sawReceipt = opts.Metadata[coreexecutor.AttemptReceiptMetadataKey]
+	h.sawReceipt = carriesReceipt(ctx, opts.Metadata)
 	return nil, errors.New("plugin upstream failed")
 }
 
@@ -92,7 +101,7 @@ func TestWireIdentityPluginDispatchCarriesNoReceipt(t *testing.T) {
 				t.Fatal("plugin executor never dispatched")
 			}
 			if host.sawReceipt {
-				t.Fatal("plugin dispatch metadata carried the attempt receipt")
+				t.Fatal("plugin dispatch carried the attempt receipt")
 			}
 			if got, route := resp.Header.Get(logging.CPAServedByHeader), resp.Header.Get(logging.CPARouteIDHeader); got != "" || route != "" {
 				t.Fatalf("plugin dispatch reported wire identity: served-by %q route %q", got, route)

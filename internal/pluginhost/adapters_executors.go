@@ -594,6 +594,31 @@ type executorAdapter struct {
 	outputFormats     []sdktranslator.Format
 }
 
+// attemptBlindExecutor is the one way the host calls an executor plugin. It hides the wire-identity
+// attempt ID and receipt from the context, so no plugin can answer or report usage differently
+// because of them. They are never in the request metadata.
+type attemptBlindExecutor struct{ pluginapi.ProviderExecutor }
+
+func (e attemptBlindExecutor) Execute(ctx context.Context, req pluginapi.ExecutorRequest) (pluginapi.ExecutorResponse, error) {
+	return e.ProviderExecutor.Execute(coreexecutor.WithoutAttempt(ctx), req)
+}
+
+func (e attemptBlindExecutor) ExecuteStream(ctx context.Context, req pluginapi.ExecutorRequest) (pluginapi.ExecutorStreamResponse, error) {
+	return e.ProviderExecutor.ExecuteStream(coreexecutor.WithoutAttempt(ctx), req)
+}
+
+func (e attemptBlindExecutor) CountTokens(ctx context.Context, req pluginapi.ExecutorRequest) (pluginapi.ExecutorResponse, error) {
+	return e.ProviderExecutor.CountTokens(coreexecutor.WithoutAttempt(ctx), req)
+}
+
+func (e attemptBlindExecutor) HttpRequest(ctx context.Context, req pluginapi.ExecutorHTTPRequest) (pluginapi.ExecutorHTTPResponse, error) {
+	return e.ProviderExecutor.HttpRequest(coreexecutor.WithoutAttempt(ctx), req)
+}
+
+func (a *executorAdapter) plugin() pluginapi.ProviderExecutor {
+	return attemptBlindExecutor{a.executor}
+}
+
 func (a *executorAdapter) Identifier() string {
 	if a == nil {
 		return ""
@@ -1265,7 +1290,7 @@ func (a *executorAdapter) executePreparedWithAttribution(ctx context.Context, au
 			return coreexecutor.Response{}, nil, errAvailable
 		}
 	}
-	pluginResp, errExecute := a.executor.Execute(ctx, pluginReq)
+	pluginResp, errExecute := a.plugin().Execute(ctx, pluginReq)
 	if errExecute != nil {
 		return coreexecutor.Response{}, nil, a.homeLocalExecutorError(ctx, errExecute)
 	}
@@ -1404,7 +1429,7 @@ func (a *executorAdapter) executeStreamWithAttribution(ctx context.Context, auth
 			return nil, nil, errAvailable
 		}
 	}
-	pluginResp, errExecuteStream := a.executor.ExecuteStream(streamCtx, pluginReq)
+	pluginResp, errExecuteStream := a.plugin().ExecuteStream(streamCtx, pluginReq)
 	if errExecuteStream != nil {
 		return nil, nil, a.homeLocalExecutorError(ctx, errExecuteStream)
 	}
@@ -1665,7 +1690,7 @@ func (a *executorAdapter) Refresh(ctx context.Context, auth *coreauth.Auth) (ref
 		}
 	}()
 
-	pluginResp, errRefresh := authProv.RefreshAuth(ctx, pluginapi.AuthRefreshRequest{
+	pluginResp, errRefresh := authProv.RefreshAuth(coreexecutor.WithoutAttempt(ctx), pluginapi.AuthRefreshRequest{
 		AuthID:       authID(auth),
 		AuthProvider: authProvider(auth),
 		StorageJSON:  storageJSONFromAuth(auth),
@@ -1780,7 +1805,7 @@ func (a *executorAdapter) CountTokens(ctx context.Context, auth *coreauth.Auth, 
 			return coreexecutor.Response{}, errAvailable
 		}
 	}
-	pluginResp, errCountTokens := a.executor.CountTokens(ctx, pluginReq)
+	pluginResp, errCountTokens := a.plugin().CountTokens(ctx, pluginReq)
 	if errCountTokens != nil {
 		if errLifecycle := a.homeExecutorLifecycleError(errCountTokens); errLifecycle != nil {
 			return coreexecutor.Response{}, errLifecycle
@@ -1861,7 +1886,7 @@ func (a *executorAdapter) HttpRequest(ctx context.Context, auth *coreauth.Auth, 
 	if errReadAll != nil {
 		return nil, fmt.Errorf("read plugin http request body: %w", errReadAll)
 	}
-	pluginResp, errHTTPRequest := a.executor.HttpRequest(ctx, pluginapi.ExecutorHTTPRequest{
+	pluginResp, errHTTPRequest := a.plugin().HttpRequest(ctx, pluginapi.ExecutorHTTPRequest{
 		AuthID:       authID(auth),
 		AuthProvider: authProvider(auth),
 		Method:       req.Method,

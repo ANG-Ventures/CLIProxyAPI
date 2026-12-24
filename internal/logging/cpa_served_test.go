@@ -32,7 +32,7 @@ var (
 )
 
 // armedReceipt is the receipt as the conductor holds it: created by the handler, armed on
-// conductor entry (executor.WithAttemptReceipt).
+// conductor entry (executor.AcceptAttemptReceipt).
 func armedReceipt(c *gin.Context) CPAAttemptReceipt {
 	r := GinCPAAttemptReceipt(c)
 	r.Arm()

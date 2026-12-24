@@ -99,3 +99,79 @@ func ServeAttempt(ctx context.Context) string {
 	scope.served = true
 	return scope.id
 }
+
+// AttemptReceipt receives wire-identity facts about upstream attempts. Dispatched fires each time
+// an upstream model request reaches a transport boundary. Served fires once an attempt is confirmed
+// serving: a non-stream success, or a stream whose first payload is being handed downstream.
+// Implementations must be safe for concurrent use and after the originating HTTP context is released.
+//
+// The receipt travels only in the request context, never in execution metadata: metadata is handed
+// to plugins, and a plugin that can see the receipt can answer differently because of it.
+type AttemptReceipt interface {
+	Dispatched(attemptID string)
+	Served(authIndex, attemptID string)
+}
+
+type attemptReceiptContextKey struct{}
+
+// offeredAttemptReceipt is a receipt on its way to the conductor. Until the conductor accepts it,
+// AttemptReceiptFromContext does not return it.
+type offeredAttemptReceipt struct{ receipt AttemptReceipt }
+
+// OfferAttemptReceipt hands receipt to the conductor call that ctx is passed to. Use the returned
+// context for that call only.
+func OfferAttemptReceipt(ctx context.Context, receipt AttemptReceipt) context.Context {
+	if receipt == nil {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, attemptReceiptContextKey{}, offeredAttemptReceipt{receipt})
+}
+
+// AcceptAttemptReceipt binds the offered receipt to ctx. It is called on conductor entry and arms a
+// receipt that supports it (Arm()), so only requests that reach the conductor can answer served-by
+// none. Without an offer, a receipt accepted by an outer request is hidden: a nested call must
+// never write to the outer request's answer.
+func AcceptAttemptReceipt(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	offer, offered := ctx.Value(attemptReceiptContextKey{}).(offeredAttemptReceipt)
+	if !offered {
+		if AttemptReceiptFromContext(ctx) != nil {
+			ctx = context.WithValue(ctx, attemptReceiptContextKey{}, nil)
+		}
+		return ctx
+	}
+	if armer, okArm := offer.receipt.(interface{ Arm() }); okArm {
+		armer.Arm()
+	}
+	return context.WithValue(ctx, attemptReceiptContextKey{}, offer.receipt)
+}
+
+// AttemptReceiptFromContext returns the receipt bound by AcceptAttemptReceipt, if any.
+func AttemptReceiptFromContext(ctx context.Context) AttemptReceipt {
+	if ctx == nil {
+		return nil
+	}
+	receipt, _ := ctx.Value(attemptReceiptContextKey{}).(AttemptReceipt)
+	return receipt
+}
+
+// WithoutAttempt hides the attempt ID and the receipt from everything ctx is passed to. The plugin
+// host applies it to every context it hands to an executor plugin. The upstream attempt tracker
+// stays, so a request the plugin sends through the host is still reported to the receipt.
+func WithoutAttempt(ctx context.Context) context.Context {
+	if ctx == nil {
+		return nil
+	}
+	if ctx.Value(attemptReceiptContextKey{}) != nil {
+		ctx = context.WithValue(ctx, attemptReceiptContextKey{}, nil)
+	}
+	if attemptScopeFromContext(ctx) != nil {
+		ctx = context.WithValue(ctx, attemptScopeContextKey{}, nil)
+	}
+	return ctx
+}

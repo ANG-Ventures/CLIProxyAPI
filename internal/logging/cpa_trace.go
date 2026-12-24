@@ -47,9 +47,17 @@ func FormatCPATraceID(selectedAt time.Time, authIndex, requestID string) string 
 	return selectedAt.Format("20060102150405") + "-" + authIndex + "-" + requestID
 }
 
+// cpaTraceState is stored in the Gin context, which plugins can reach through the request context.
+// It has no exported method; the attempt receipt is a separate object behind an unexported field.
 type cpaTraceState struct {
+	mu      sync.RWMutex
+	traceID string
+	attempt *cpaAttemptState
+}
+
+// cpaAttemptState is the attempt receipt behind the identity headers.
+type cpaAttemptState struct {
 	mu           sync.RWMutex
-	traceID      string
 	armed        bool
 	served       bool
 	servedBy     string
@@ -58,9 +66,9 @@ type cpaTraceState struct {
 }
 
 // Arm marks the request as executed through the conductor, so a non-2xx answer reports
-// served-by none. The conductor arms it on entry (executor.WithAttemptReceipt); a path that
+// served-by none. The conductor arms it on entry (executor.AcceptAttemptReceipt); a path that
 // never reaches the conductor (direct executor plugins) stays unarmed and emits nothing.
-func (s *cpaTraceState) Arm() {
+func (s *cpaAttemptState) Arm() {
 	if s == nil {
 		return
 	}
@@ -70,7 +78,7 @@ func (s *cpaTraceState) Arm() {
 }
 
 // Dispatched records the most recent attempt that reached an upstream transport boundary.
-func (s *cpaTraceState) Dispatched(attemptID string) {
+func (s *cpaAttemptState) Dispatched(attemptID string) {
 	if s == nil || !cpaRouteIDRE.MatchString(attemptID) {
 		return
 	}
@@ -81,7 +89,7 @@ func (s *cpaTraceState) Dispatched(attemptID string) {
 
 // Served records the confirmed serving attempt. An index outside the 16-hex grammar is never
 // emitted (it becomes "none"); an attempt id outside the 32-hex grammar is dropped.
-func (s *cpaTraceState) Served(authIndex, attemptID string) {
+func (s *cpaAttemptState) Served(authIndex, attemptID string) {
 	if s == nil {
 		return
 	}
@@ -98,13 +106,20 @@ func (s *cpaTraceState) Served(authIndex, attemptID string) {
 	s.mu.Unlock()
 }
 
-func (s *cpaTraceState) receipt() (armed, served bool, servedBy, servedID, dispatchedID string) {
+func (s *cpaAttemptState) receipt() (armed, served bool, servedBy, servedID, dispatchedID string) {
 	if s == nil {
 		return
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.armed, s.served, s.servedBy, s.servedID, s.dispatchedID
+}
+
+func (s *cpaTraceState) attemptState() *cpaAttemptState {
+	if s == nil {
+		return nil
+	}
+	return s.attempt
 }
 
 func (s *cpaTraceState) set(traceID string) {
@@ -135,7 +150,7 @@ func ginCPATraceState(c *gin.Context) *cpaTraceState {
 			return state
 		}
 	}
-	state := &cpaTraceState{}
+	state := &cpaTraceState{attempt: &cpaAttemptState{}}
 	c.Set(ginCPATraceStateKey, state)
 	return state
 }
@@ -176,7 +191,7 @@ func GinCPAAttemptReceipt(c *gin.Context) CPAAttemptReceipt {
 	if state == nil {
 		return nil
 	}
-	return state
+	return state.attempt
 }
 
 // SetGinCPATraceID stores the trace ID until the downstream response headers are committed.
@@ -268,7 +283,7 @@ func (w *cpaTraceResponseWriter) applyTraceHeaderStatus(status int) {
 	// Never trust a caller- or upstream-supplied copy of the identity headers.
 	header.Del(CPAServedByHeader)
 	header.Del(CPARouteIDHeader)
-	armed, served, servedBy, servedID, dispatchedID := w.state.receipt()
+	armed, served, servedBy, servedID, dispatchedID := w.state.attemptState().receipt()
 	failed := status < 200 || status >= 300
 	switch {
 	case served && !failed:

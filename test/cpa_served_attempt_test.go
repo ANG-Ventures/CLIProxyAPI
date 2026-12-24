@@ -124,8 +124,13 @@ func (rig *saRig) index(seat string) string {
 	return ""
 }
 
+// saConductorContext is the context the SDK handlers pass to the conductor: it carries the receipt.
+func saConductorContext(c *gin.Context) context.Context {
+	return cliproxyexecutor.OfferAttemptReceipt(context.WithValue(c.Request.Context(), "gin", c), internallogging.GinCPAAttemptReceipt(c))
+}
+
 // engine wires the real CPA trace middleware and a handler shaped like the SDK handlers:
-// arm the receipt, execute through the conductor, pass upstream headers through.
+// offer the receipt, execute through the conductor, pass upstream headers through.
 func (rig *saRig) engine(stream, earlyCommit bool, model string) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	e := gin.New()
@@ -134,11 +139,10 @@ func (rig *saRig) engine(stream, earlyCommit bool, model string) *gin.Engine {
 		internallogging.SetGinRequestID(c, "req0001")
 		meta := map[string]any{
 			cliproxyexecutor.SelectedAuthIndexCallbackMetadataKey: internallogging.GinCPATraceIDCallback(c),
-			cliproxyexecutor.AttemptReceiptMetadataKey:            cliproxyexecutor.AttemptReceipt(internallogging.GinCPAAttemptReceipt(c)),
 		}
 		req := cliproxyexecutor.Request{Model: model, Payload: []byte(fmt.Sprintf(`{"model":%q,"input":"hello"}`, model))}
 		opts := cliproxyexecutor.Options{Stream: stream, SourceFormat: sdktranslator.FromString("openai-response"), Metadata: meta}
-		ctx := context.WithValue(c.Request.Context(), "gin", c)
+		ctx := saConductorContext(c)
 		if stream {
 			if earlyCommit {
 				c.Header("Content-Type", "text/event-stream")
@@ -366,11 +370,10 @@ func TestWireIdentityLocalCountIsNotAnAttempt(t *testing.T) {
 	e.POST("/v1/responses/input_tokens", func(c *gin.Context) {
 		meta := map[string]any{
 			cliproxyexecutor.SelectedAuthIndexCallbackMetadataKey: internallogging.GinCPATraceIDCallback(c),
-			cliproxyexecutor.AttemptReceiptMetadataKey:            cliproxyexecutor.AttemptReceipt(internallogging.GinCPAAttemptReceipt(c)),
 		}
 		req := cliproxyexecutor.Request{Model: saModel, Payload: []byte(fmt.Sprintf(`{"model":%q,"input":"hello"}`, saModel))}
 		opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("openai-response"), Metadata: meta}
-		resp, err := rig.manager.ExecuteCount(context.WithValue(c.Request.Context(), "gin", c), []string{"codex"}, req, opts)
+		resp, err := rig.manager.ExecuteCount(saConductorContext(c), []string{"codex"}, req, opts)
 		if err != nil {
 			writeSAError(c, err)
 			return
@@ -404,12 +407,9 @@ func TestWireIdentityCountPrepareFailureIsNotAnAttempt(t *testing.T) {
 	e := gin.New()
 	e.Use(internallogging.CPATraceIDMiddleware())
 	e.POST("/v1/responses/input_tokens", func(c *gin.Context) {
-		meta := map[string]any{
-			cliproxyexecutor.AttemptReceiptMetadataKey: cliproxyexecutor.AttemptReceipt(internallogging.GinCPAAttemptReceipt(c)),
-		}
 		req := cliproxyexecutor.Request{Model: saModel, Payload: []byte(fmt.Sprintf(`{"model":%q,"input":"hello"}`, saModel))}
-		opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("openai-response"), Metadata: meta}
-		resp, err := rig.manager.ExecuteCount(context.WithValue(c.Request.Context(), "gin", c), []string{"codex"}, req, opts)
+		opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FromString("openai-response")}
+		resp, err := rig.manager.ExecuteCount(saConductorContext(c), []string{"codex"}, req, opts)
 		if err != nil {
 			writeSAError(c, err)
 			return

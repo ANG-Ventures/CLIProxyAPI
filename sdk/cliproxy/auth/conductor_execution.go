@@ -39,8 +39,8 @@ import (
 
 // withRequestAttemptReceipt binds ctx to this request's receipt. A nested request runs inside an
 // outer attempt's context; it must neither report on that attempt nor move its ID.
-func withRequestAttemptReceipt(ctx context.Context, meta map[string]any) context.Context {
-	ctx = cliproxyexecutor.WithAttemptReceipt(ctx, meta)
+func withRequestAttemptReceipt(ctx context.Context) context.Context {
+	ctx = cliproxyexecutor.AcceptAttemptReceipt(ctx)
 	if cliproxyexecutor.AttemptIDFromContext(ctx) != "" {
 		ctx = cliproxyexecutor.WithAttemptID(ctx, "")
 	}
@@ -526,7 +526,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 	ctx = withRequestRefusedAuths(ctx)
 	ctx = m.withRequestCredentialTrackingForProviders(ctx, normalized, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
-	ctx = withRequestAttemptReceipt(ctx, opts.Metadata)
+	ctx = withRequestAttemptReceipt(ctx)
 	opts = m.withPromptCacheKeyPolicy(normalized, req, opts)
 	if slices.Contains(normalized, "antigravity") {
 		m.EnsureLazyAntigravityCatalog(ctx, req.Model)
@@ -735,7 +735,7 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 	ctx = withRequestRefusedAuths(ctx)
 	ctx = m.withRequestCredentialTrackingForProviders(ctx, normalized, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
-	ctx = withRequestAttemptReceipt(ctx, opts.Metadata)
+	ctx = withRequestAttemptReceipt(ctx)
 	opts = m.withPromptCacheKeyPolicy(normalized, req, opts)
 	if slices.Contains(normalized, "antigravity") {
 		m.EnsureLazyAntigravityCatalog(ctx, req.Model)
@@ -838,7 +838,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 	ctx = withRequestRefusedAuths(ctx)
 	ctx = m.withRequestCredentialTrackingForProviders(ctx, normalized, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
-	ctx = withRequestAttemptReceipt(ctx, opts.Metadata)
+	ctx = withRequestAttemptReceipt(ctx)
 	if m.HomeEnabled() {
 		if unlockSession := m.lockHomeWebsocketSession(ctx, opts); unlockSession != nil {
 			defer unlockSession()

@@ -61,11 +61,6 @@ const (
 	SelectedAuthIndexMetadataKey = "selected_auth_index"
 	// SelectedAuthIndexCallbackMetadataKey carries an optional callback invoked with the selected auth index.
 	SelectedAuthIndexCallbackMetadataKey = "selected_auth_index_callback"
-	// AttemptReceiptMetadataKey carries an optional AttemptReceipt. Dispatched fires each time an
-	// upstream request reaches a transport boundary; Served fires once an attempt is
-	// CONFIRMED serving: a non-stream success, or a stream whose bootstrap produced a first
-	// payload and is being handed downstream. Never on selection.
-	AttemptReceiptMetadataKey = "attempt_receipt"
 	// FinalizedResponseFormatCallbackMetadataKey carries an optional callback invoked with the effective response_format after payload rules.
 	FinalizedResponseFormatCallbackMetadataKey = "finalized_response_format_callback"
 	// ExecutionSessionMetadataKey identifies a long-lived downstream execution session.
@@ -463,43 +458,4 @@ type UpstreamErrorEventError interface {
 type TransientRateLimitError interface {
 	error
 	IsTransientRateLimit() bool
-}
-
-// AttemptReceipt receives wire-identity facts about upstream attempts. Implementations must be
-// safe for concurrent use and after the originating HTTP context is released.
-type AttemptReceipt interface {
-	Dispatched(attemptID string)
-	Served(authIndex, attemptID string)
-}
-
-type attemptReceiptContextKey struct{}
-
-// WithAttemptReceipt attaches the receipt from opts metadata to ctx. It is called on conductor
-// entry and arms a receipt that supports it (Arm()), so only requests that reach the conductor
-// can answer served-by none. Without one in the metadata, a receipt inherited from an outer
-// request is hidden: a nested call must never write to the outer request's answer.
-func WithAttemptReceipt(ctx context.Context, meta map[string]any) context.Context {
-	receipt, _ := meta[AttemptReceiptMetadataKey].(AttemptReceipt)
-	if receipt == nil {
-		if AttemptReceiptFromContext(ctx) != nil {
-			ctx = context.WithValue(ctx, attemptReceiptContextKey{}, nil)
-		}
-		return ctx
-	}
-	if armer, okArm := receipt.(interface{ Arm() }); okArm {
-		armer.Arm()
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return context.WithValue(ctx, attemptReceiptContextKey{}, receipt)
-}
-
-// AttemptReceiptFromContext returns the receipt attached by WithAttemptReceipt, if any.
-func AttemptReceiptFromContext(ctx context.Context) AttemptReceipt {
-	if ctx == nil {
-		return nil
-	}
-	receipt, _ := ctx.Value(attemptReceiptContextKey{}).(AttemptReceipt)
-	return receipt
 }

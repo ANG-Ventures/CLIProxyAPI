@@ -83,10 +83,6 @@ func (h *BaseAPIHandler) executeWithAuthManagerFormats(ctx context.Context, entr
 		return nil, nil, errMsg
 	}
 	reqMeta := requestExecutionMetadata(ctx)
-	if execOptions.InternalSource {
-		// A plugin's nested model call must never write to the outer request's wire receipt.
-		delete(reqMeta, coreexecutor.AttemptReceiptMetadataKey)
-	}
 	if execOptions.Path != "" {
 		reqMeta[coreexecutor.RequestPathMetadataKey] = execOptions.Path
 	}
@@ -147,7 +143,7 @@ func (h *BaseAPIHandler) executeWithAuthManagerFormats(ctx context.Context, entr
 		return h.executeWithPluginExecutor(ctx, entryProtocol, responseProtocol, grant.Model, originalRequestedModel, rawJSON, alt, grant.Plugin, execOptions)
 	}
 	ctx = coreauth.WithFreshRequestContinuitySession(enrichContextWithSessionHierarchy(ctx, opts.Headers, req.Payload, opts.Metadata))
-	resp, err := h.AuthManager.Execute(ctx, providers, req, opts)
+	resp, err := h.AuthManager.Execute(withAttemptReceipt(ctx, execOptions.InternalSource), providers, req, opts)
 	if err != nil {
 		err = enrichAuthSelectionError(err, providers, normalizedModel)
 		errMsg := executionErrorMessage(err)
@@ -240,7 +236,7 @@ func (h *BaseAPIHandler) executeCountWithAuthManager(ctx context.Context, handle
 		return h.countWithPluginExecutor(ctx, handlerType, grant.Model, originalRequestedModel, rawJSON, alt, grant.Plugin, execOptions)
 	}
 	ctx = enrichContextWithSessionHierarchy(ctx, opts.Headers, req.Payload, opts.Metadata)
-	resp, err := h.AuthManager.ExecuteCount(ctx, providers, req, opts)
+	resp, err := h.AuthManager.ExecuteCount(withAttemptReceipt(ctx, execOptions.InternalSource), providers, req, opts)
 	if err != nil {
 		err = enrichAuthSelectionError(err, providers, normalizedModel)
 		errMsg := executionErrorMessage(err)
@@ -375,14 +371,10 @@ func (h *BaseAPIHandler) preparePluginExecutorRequest(ctx context.Context, entry
 		req.Model = modelName
 		opts := grant.options
 		opts.ResponseFormat = sdktranslator.FromString(responseProtocol)
-		// A direct plugin dispatch never enters the conductor, so it carries no attempt
-		// receipt: its answers report no wire identity rather than an unproven served-by none.
-		delete(opts.Metadata, coreexecutor.AttemptReceiptMetadataKey)
 		grant.lifecycle.completion.Model = modelName
 		return req, opts, grant.lifecycle, nil
 	}
 	reqMeta := requestExecutionMetadata(ctx)
-	delete(reqMeta, coreexecutor.AttemptReceiptMetadataKey)
 	if execOptions.Path != "" {
 		reqMeta[coreexecutor.RequestPathMetadataKey] = execOptions.Path
 	}

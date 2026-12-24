@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/redisqueue"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor"
@@ -27,6 +28,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers/openai"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executionregistry"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	sdkconfig "github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -161,6 +163,78 @@ func (h *rowsPluginHost) CountPluginExecutor(context.Context, string, cliproxyex
 	return cliproxyexecutor.Response{}, errors.New("not used")
 }
 
+// rowsReceiptPlugin is an installed executor plugin whose token count depends on what the host
+// shows it: input_tokens is 2 when the request metadata has an attempt receipt, 1 otherwise.
+type rowsReceiptPlugin struct {
+	// observe, when set, sees everything the host hands to the plugin.
+	observe func(ctx context.Context, req pluginapi.ExecutorRequest)
+}
+
+func (*rowsReceiptPlugin) Identifier() string { return "rows-plugin-provider" }
+
+func (p *rowsReceiptPlugin) usage(ctx context.Context, req pluginapi.ExecutorRequest) string {
+	if p.observe != nil {
+		p.observe(ctx, req)
+	}
+	input := 1
+	if _, seen := req.Metadata["attempt_receipt"]; seen {
+		input = 2
+	}
+	return fmt.Sprintf(`"usage":{"input_tokens":%d,"output_tokens":1,"total_tokens":%d}`, input, input+1)
+}
+
+func (p *rowsReceiptPlugin) Execute(ctx context.Context, req pluginapi.ExecutorRequest) (pluginapi.ExecutorResponse, error) {
+	return pluginapi.ExecutorResponse{Payload: []byte(`{"id":"r1","object":"response","status":"completed","output":[],` + p.usage(ctx, req) + `}`)}, nil
+}
+
+func (p *rowsReceiptPlugin) ExecuteStream(ctx context.Context, req pluginapi.ExecutorRequest) (pluginapi.ExecutorStreamResponse, error) {
+	completed := `{"type":"response.completed","response":{"id":"r1","status":"completed","output":[],` + p.usage(ctx, req) + `}}`
+	chunks := make(chan pluginapi.ExecutorStreamChunk, 2)
+	chunks <- pluginapi.ExecutorStreamChunk{Payload: []byte("data: " + rowsCreated + "\n\n")}
+	chunks <- pluginapi.ExecutorStreamChunk{Payload: []byte("data: " + completed + "\n\n")}
+	close(chunks)
+	return pluginapi.ExecutorStreamResponse{Chunks: chunks}, nil
+}
+
+func (p *rowsReceiptPlugin) CountTokens(ctx context.Context, req pluginapi.ExecutorRequest) (pluginapi.ExecutorResponse, error) {
+	p.usage(ctx, req)
+	return pluginapi.ExecutorResponse{Payload: []byte(`{"input_tokens":1}`)}, nil
+}
+
+func (*rowsReceiptPlugin) HttpRequest(context.Context, pluginapi.ExecutorHTTPRequest) (pluginapi.ExecutorHTTPResponse, error) {
+	return pluginapi.ExecutorHTTPResponse{}, errors.New("not used")
+}
+
+// capabilities declares an OAuth executor that accepts Home credentials.
+func (p *rowsReceiptPlugin) capabilities() pluginapi.Capabilities {
+	return pluginapi.Capabilities{
+		Executor: p, ExecutorModelScope: pluginapi.ExecutorModelScopeOAuth, ExecutorAuthProviders: []string{"rows-home"},
+		ExecutorInputFormats: []string{"responses"}, ExecutorOutputFormats: []string{"responses"},
+	}
+}
+
+// rowsHome is a Home that sends every request to the plugin executor with one credential.
+type rowsHome struct{}
+
+func (rowsHome) HeartbeatOK() bool { return true }
+
+func (rowsHome) AbortAmbiguousDispatch() {}
+
+func (rowsHome) RPopAuth(context.Context, string, string, http.Header, int) ([]byte, error) {
+	return []byte(`{"model":"` + rowsPluginModel + `","provider":"rows-home","executor_plugin":"rows-plugin","auth_index":"rows-home-auth","request_retry":0,` +
+		`"auth":{"id":"rows-home-auth","provider":"rows-home","status":"active","attributes":{"source":"home"}}}`), nil
+}
+
+// routeThroughHome turns Home on and installs the plugin that serves its dispatches.
+func (rig *rowsRig) routeThroughHome(capabilities pluginapi.Capabilities) *pluginhost.Host {
+	host := pluginhost.New()
+	host.RegisterPluginForTest("rows-plugin", pluginapi.Plugin{Metadata: pluginapi.Metadata{Name: "rows-plugin"}, Capabilities: capabilities})
+	rig.base.AuthManager.SetConfig(&config.Config{Home: config.HomeConfig{Enabled: true}})
+	rig.base.AuthManager.SetHomePluginExecutorResolver(host)
+	rig.base.AuthManager.PublishHomeDispatch(rowsHome{}, executionregistry.New(), 1)
+	return host
+}
+
 type rowsRig struct {
 	t      *testing.T
 	base   *handlers.BaseAPIHandler
@@ -218,10 +292,15 @@ func newRowsRig(t *testing.T, cfg *config.Config, transport rowsTransport) *rows
 
 func (rig *rowsRig) post(ctx context.Context, model string, stream bool) (*http.Response, error) {
 	rig.t.Helper()
+	return rig.postAt(ctx, "/v1/responses", model, stream)
+}
+
+func (rig *rowsRig) postAt(ctx context.Context, path, model string, stream bool) (*http.Response, error) {
+	rig.t.Helper()
 	server := httptest.NewServer(rig.engine)
 	rig.t.Cleanup(server.Close)
 	body := fmt.Sprintf(`{"model":%q,"stream":%t,"input":%q}`, model, stream, strings.Repeat("hello ", 400))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/responses", strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+path, strings.NewReader(body))
 	if err != nil {
 		rig.t.Fatal(err)
 	}
@@ -233,7 +312,12 @@ func (rig *rowsRig) post(ctx context.Context, model string, stream bool) (*http.
 // answer posts one request, requires the status, and returns the headers after the whole body.
 func (rig *rowsRig) answer(model string, stream bool, status int) http.Header {
 	rig.t.Helper()
-	resp, err := rig.post(rig.t.Context(), model, stream)
+	return rig.answerAt("/v1/responses", model, stream, status)
+}
+
+func (rig *rowsRig) answerAt(path, model string, stream bool, status int) http.Header {
+	rig.t.Helper()
+	resp, err := rig.postAt(rig.t.Context(), path, model, stream)
 	if err != nil {
 		rig.t.Fatal(err)
 	}
@@ -248,27 +332,38 @@ func (rig *rowsRig) answer(model string, stream bool, status int) http.Header {
 	return resp.Header
 }
 
-// rows returns the bytes of every queue row of this scenario. The usage manager is FIFO, so a row
-// published after the scenario bounds the wait. Rows of unrelated tests are skipped.
-func (rig *rowsRig) rows() [][]byte {
+// rows returns the bytes of every queue row of this scenario. A handler can end the response before
+// it publishes the row (a plugin stream publishes in a deferred call), so the first want rows are
+// awaited: their arrival is the barrier. Then a marker row is published; the usage manager is FIFO,
+// so a row published before the marker and not wanted is returned too, and fails the comparison.
+// Rows of unrelated tests are skipped.
+func (rig *rowsRig) rows(want int) [][]byte {
 	rig.t.Helper()
-	barrier := "barrier-" + uuid.NewString()
-	coreusage.PublishRecord(context.Background(), coreusage.Record{
-		Provider: "barrier", AuthIndex: barrier, HomeSelection: &coreusage.HomeSelection{}, SelectionID: barrier,
-	})
+	marker := "barrier-" + uuid.NewString()
+	publishMarker := func() {
+		coreusage.PublishRecord(context.Background(), coreusage.Record{
+			Provider: "barrier", AuthIndex: marker, HomeSelection: &coreusage.HomeSelection{}, SelectionID: marker,
+		})
+	}
 	var rows [][]byte
-	deadline := time.After(10 * time.Second)
+	if want == 0 {
+		publishMarker()
+	}
+	deadline := time.After(30 * time.Second)
 	for {
 		select {
 		case payload := <-rig.usage:
-			if bytes.Contains(payload, []byte(barrier)) {
+			if bytes.Contains(payload, []byte(marker)) {
 				return rows
 			}
 			if bytes.Contains(payload, []byte(rowsRequestID)) || bytes.Contains(payload, []byte("rows-golden-seat-")) || bytes.Contains(payload, []byte("rows-plugin")) {
 				rows = append(rows, bytes.Clone(payload))
+				if len(rows) == want {
+					publishMarker()
+				}
 			}
 		case <-deadline:
-			rig.t.Fatal("usage barrier row never arrived")
+			rig.t.Fatalf("got %d usage rows in 30s, want %d and the marker row: %s", len(rows), want, bytes.Join(rows, []byte("\n")))
 		}
 	}
 }
@@ -353,12 +448,12 @@ var usageRowScenarios = []struct {
 	{"success", func(t *testing.T, stream bool) [][]byte {
 		rig := newRowsRig(t, &config.Config{}, served(rowsCreated, rowsDelta, rowsCompleted))
 		rig.answer(rowsModel, stream, http.StatusOK)
-		return rig.rows()
+		return rig.rows(1)
 	}},
 	{"terminal event repeated", func(t *testing.T, stream bool) [][]byte {
 		rig := newRowsRig(t, &config.Config{}, served(rowsCreated, rowsDelta, rowsCompleted, rowsCompleted))
 		rig.answer(rowsModel, stream, http.StatusOK)
-		return rig.rows()
+		return rig.rows(1)
 	}},
 	{"429 then 200", func(t *testing.T, stream bool) [][]byte {
 		rig := newRowsRig(t, &config.Config{}, func(req *http.Request) (*http.Response, error) {
@@ -368,12 +463,12 @@ var usageRowScenarios = []struct {
 			return sse(req, rowsCreated, rowsDelta, rowsCompleted), nil
 		})
 		rig.answer(rowsModel, stream, http.StatusOK)
-		return rig.rows()
+		return rig.rows(2)
 	}},
 	{"429 then 429", func(t *testing.T, stream bool) [][]byte {
 		rig := newRowsRig(t, &config.Config{}, func(req *http.Request) (*http.Response, error) { return rateLimited(req), nil })
 		rig.answer(rowsModel, stream, http.StatusTooManyRequests)
-		return rig.rows()
+		return rig.rows(2)
 	}},
 	{"401 refresh then 200", func(t *testing.T, stream bool) [][]byte {
 		rig := newRowsRig(t, &config.Config{}, func(req *http.Request) (*http.Response, error) {
@@ -383,19 +478,19 @@ var usageRowScenarios = []struct {
 			return sse(req, rowsCreated, rowsDelta, rowsCompleted), nil
 		})
 		rig.answer(rowsModel, stream, http.StatusOK)
-		return rig.rows()
+		return rig.rows(2)
 	}},
 	{"tool_usage image_gen", func(t *testing.T, stream bool) [][]byte {
 		rig := newRowsRig(t, &config.Config{}, served(rowsCreated, rowsToolUsage))
 		rig.answer(rowsModel, stream, http.StatusOK)
-		return rig.rows()
+		return rig.rows(2)
 	}},
 	{"tool_usage image_gen, bootstrap buffering", func(t *testing.T, stream bool) [][]byte {
 		cfg := &config.Config{}
 		cfg.Codex.StreamBootstrapBuffering = true
 		rig := newRowsRig(t, cfg, served(rowsCreated, rowsToolUsage))
 		rig.answer(rowsModel, stream, http.StatusOK)
-		return rig.rows()
+		return rig.rows(2)
 	}},
 	{"compression, first body accepted", func(t *testing.T, stream bool) [][]byte {
 		var encodings []string
@@ -407,7 +502,7 @@ var usageRowScenarios = []struct {
 		if fmt.Sprint(encodings) != "[zstd]" {
 			t.Fatalf("wire encodings = %q", encodings)
 		}
-		return rig.rows()
+		return rig.rows(1)
 	}},
 	{"compression, first body rejected then second accepted", func(t *testing.T, stream bool) [][]byte {
 		var encodings []string
@@ -422,7 +517,7 @@ var usageRowScenarios = []struct {
 		if len(encodings) != 2 || encodings[0] != "zstd" || encodings[1] != "" {
 			t.Fatalf("wire encodings = %q, want zstd then plaintext", encodings)
 		}
-		return rig.rows()
+		return rig.rows(1)
 	}},
 	{"client cancel before first byte", func(t *testing.T, stream bool) [][]byte {
 		sent, returned := make(chan struct{}), make(chan struct{})
@@ -448,7 +543,7 @@ var usageRowScenarios = []struct {
 			t.Fatal(err)
 		}
 		waitFor(t, returned, "handler never returned")
-		return rig.rows()
+		return rig.rows(1)
 	}},
 	// Known gap of the base branch: a client that leaves mid-stream leaves no row.
 	{"client cancel mid-stream", func(t *testing.T, stream bool) [][]byte {
@@ -478,7 +573,7 @@ var usageRowScenarios = []struct {
 		cancel()
 		_ = resp.Body.Close()
 		waitFor(t, closed, "upstream body was never closed after the client left")
-		return rig.rows()
+		return rig.rows(0)
 	}},
 	// Known gap of the base branch: a transport panic after the POST was sent leaves no row.
 	{"transport panic after the POST", func(t *testing.T, stream bool) [][]byte {
@@ -499,25 +594,33 @@ var usageRowScenarios = []struct {
 		if got := <-recovered; got == nil {
 			t.Fatal("panic did not unwind through the executor")
 		}
-		return rig.rows()
+		return rig.rows(0)
 	}},
 	{"usage statistics off", func(t *testing.T, stream bool) [][]byte {
 		rig := newRowsRig(t, &config.Config{}, served(rowsCreated, rowsToolUsage))
 		redisqueue.SetUsageStatisticsEnabled(false)
 		rig.answer(rowsModel, stream, http.StatusOK)
-		return rig.rows()
+		return rig.rows(0)
 	}},
 	{"plugin-dispatched call", func(t *testing.T, stream bool) [][]byte {
 		rig := newRowsRig(t, &config.Config{}, served())
 		rig.base.SetModelRouterHost(&rowsPluginHost{})
 		rig.answer(rowsPluginModel, stream, http.StatusOK)
-		return rig.rows()
+		return rig.rows(1)
 	}},
 	{"plugin-dispatched call fails", func(t *testing.T, stream bool) [][]byte {
 		rig := newRowsRig(t, &config.Config{}, served())
 		rig.base.SetModelRouterHost(&rowsPluginHost{fail: true})
 		rig.answer(rowsPluginModel, stream, http.StatusInternalServerError)
-		return rig.rows()
+		return rig.rows(1)
+	}},
+	// An installed executor plugin that serves a Home dispatch reports the tokens of the row, so
+	// anything new the host shows it can change the row.
+	{"Home-routed plugin call", func(t *testing.T, stream bool) [][]byte {
+		rig := newRowsRig(t, &config.Config{}, served())
+		rig.routeThroughHome((&rowsReceiptPlugin{}).capabilities())
+		rig.answer(rowsPluginModel, stream, http.StatusOK)
+		return rig.rows(1)
 	}},
 	{"nested conductor call", func(t *testing.T, stream bool) [][]byte {
 		var seats []string
@@ -548,7 +651,7 @@ var usageRowScenarios = []struct {
 		if want := []string{rowsSeatB, rowsSeatA}; fmt.Sprint(seats) != fmt.Sprint(want) {
 			t.Fatalf("upstream seats = %v, want %v", seats, want)
 		}
-		return rig.rows()
+		return rig.rows(2)
 	}},
 }
 
