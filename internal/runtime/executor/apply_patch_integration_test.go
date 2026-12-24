@@ -305,7 +305,7 @@ type task6UsageCapture struct {
 }
 
 func (p *task6UsageCapture) HandleUsage(_ context.Context, record usage.Record) {
-	if record.AuthID == p.id || record.RequestID == p.id+"-barrier" {
+	if record.AuthID == p.id || record.TraceID == p.id+"-barrier" {
 		p.records <- record
 	}
 }
@@ -318,12 +318,12 @@ func task6CaptureFailureUsageWithCheck(t *testing.T, id string, check func(usage
 	capture := &task6UsageCapture{id: id, records: make(chan usage.Record, 32)}
 	usage.RegisterNamedPlugin("task6-patch-failure", capture)
 	return func() {
-		usage.PublishRecord(context.Background(), usage.Record{RequestID: id + "-barrier"})
+		usage.PublishRecord(context.Background(), usage.Record{TraceID: id + "-barrier"})
 		count := 0
 		for {
 			select {
 			case record := <-capture.records:
-				if record.RequestID == id+"-barrier" {
+				if record.TraceID == id+"-barrier" {
 					if count != 1 {
 						t.Errorf("usage records=%d, want one", count)
 					}
@@ -553,7 +553,7 @@ func task6DrainUsage(t *testing.T) {
 	id := "task6-drain-" + t.Name()
 	capture := &task6UsageCapture{id: id, records: make(chan usage.Record, 1)}
 	usage.RegisterNamedPlugin("task6-patch-failure", capture)
-	usage.PublishRecord(context.Background(), usage.Record{RequestID: id + "-barrier"})
+	usage.PublishRecord(context.Background(), usage.Record{TraceID: id + "-barrier"})
 	select {
 	case <-capture.records:
 	case <-time.After(3 * time.Second):

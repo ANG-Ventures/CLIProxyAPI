@@ -90,6 +90,10 @@ func publishHomeCredentialFailure(ctx context.Context, auth *Auth, provider, mod
 	} else if accessProvider != "" {
 		isNativeKey = coreusage.IsNativeAccessProvider(accessProvider)
 	}
+	if failure.StateOnly {
+		// The attempt already has its own row; this one only updates credential health.
+		ctx = coreusage.WithAttemptID(ctx, "")
+	}
 	clientMeta := logging.GetClientRequestMetadata(ctx)
 	coreusage.PublishRecord(ctx, coreusage.Record{
 		Provider:          provider,

@@ -304,6 +304,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 
 	effortUpdate := sess.inheritEffort(reporter, body)
 	sessionReceipt := sess.sessionInstructions.Sent(conn, sessionInstructions)
+	reporter.BeginUpstreamSend(ctx)
 	cliproxyexecutor.MarkUpstreamAttempt(ctx)
 	if errSend := writeCodexWebsocketRequest(ctx, sess, conn, closer, wsReqBody); errSend != nil {
 		errSend = mapCodexWebsocketWriteError(sess, conn, errSend)
@@ -359,6 +360,7 @@ func (e *CodexWebsocketsExecutor) Execute(ctx context.Context, auth *cliproxyaut
 				recordAPIWebsocketHandshake(ctx, e.cfg, respHSRetry)
 				reporter.StartResponseTTFT()
 				sessionReceipt = sess.sessionInstructions.Sent(conn, sessionInstructions)
+				reporter.BeginUpstreamSend(ctx)
 				cliproxyexecutor.MarkUpstreamAttempt(ctx)
 				if errSendRetry := writeCodexWebsocketMessage(sess, conn, wsReqBody); errSendRetry != nil {
 					errSendRetry = mapCodexWebsocketWriteError(sess, connRetry, errSendRetry)

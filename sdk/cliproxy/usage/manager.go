@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	internallogging "github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	log "github.com/sirupsen/logrus"
 )
@@ -24,7 +23,8 @@ const AutoServiceTier = "auto"
 
 // Record contains the usage statistics captured for a single provider request.
 type Record struct {
-	// RequestID uniquely identifies this specific model execution instance (UUID v4).
+	// RequestID uniquely identifies this specific model execution instance (UUID v4). Publish
+	// replaces a missing, malformed or already published ID with a fresh UUID.
 	RequestID string
 	// TraceID identifies the parent inbound HTTP request when available (8-character hex).
 	TraceID string
@@ -33,7 +33,8 @@ type Record struct {
 	// HomeSelection carries deferred accounting for reused Home dispatches.
 	HomeSelection *HomeSelection
 	// AttemptID identifies the upstream attempt (32 lowercase hex) that produced this record.
-	// Several rows (one per reporter/side model) may share it; RequestID stays unique per row.
+	// Only the attempt's main row carries it: a side row (tool usage, credential feedback) has
+	// none, and Publish drops a malformed ID or one an earlier row already carried.
 	// It equals the x-pool-route-id response header when that attempt served or was the last
 	// dispatched attempt of a failed request.
 	AttemptID string
@@ -184,26 +185,6 @@ func WithExecutionRequestID(ctx context.Context, requestID string) context.Conte
 		return context.Background()
 	}
 	return context.WithValue(ctx, executionRequestIDContextKey{}, strings.TrimSpace(requestID))
-}
-
-// WithAttemptID attaches the upstream attempt correlation ID to the context. It is distinct
-// from the execution request ID: it never becomes a usage row's RequestID.
-func WithAttemptID(ctx context.Context, attemptID string) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return context.WithValue(ctx, attemptIDContextKey{}, strings.TrimSpace(attemptID))
-}
-
-// AttemptIDFromContext retrieves the upstream attempt correlation ID from the context.
-func AttemptIDFromContext(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	if v, ok := ctx.Value(attemptIDContextKey{}).(string); ok {
-		return v
-	}
-	return ""
 }
 
 // ExecutionRequestIDFromContext retrieves the execution instance request ID from the context.
@@ -888,11 +869,7 @@ func (m *Manager) Publish(ctx context.Context, record Record) {
 		return
 	}
 	if strings.TrimSpace(record.RequestID) == "" {
-		if reqID := ExecutionRequestIDFromContext(ctx); reqID != "" {
-			record.RequestID = reqID
-		} else {
-			record.RequestID = uuid.NewString()
-		}
+		record.RequestID = ExecutionRequestIDFromContext(ctx)
 	}
 	if strings.TrimSpace(record.TraceID) == "" {
 		if trID := TraceIDFromContext(ctx); trID != "" {
@@ -912,6 +889,7 @@ func (m *Manager) Publish(ctx context.Context, record Record) {
 	if strings.TrimSpace(record.AttemptID) == "" {
 		record.AttemptID = AttemptIDFromContext(ctx)
 	}
+	claimRowIdentity(&record)
 	if strings.TrimSpace(record.APIKey) == "" {
 		if key := APIKeyFromContext(ctx); key != "" {
 			record.APIKey = key

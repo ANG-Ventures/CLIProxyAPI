@@ -21,16 +21,16 @@ type ContinuityWaitObserver interface {
 type upstreamAttemptTracker struct {
 	attempted atomic.Bool
 	model     atomic.Pointer[string]
-	onFirst   func()
+	onAttempt func()
 }
 
-// WithUpstreamAttemptTrackerHook installs a fresh tracker whose hook runs once, the first
-// time the attempt reaches an upstream transport boundary (MarkUpstreamAttempt).
-func WithUpstreamAttemptTrackerHook(ctx context.Context, onFirst func()) context.Context {
+// WithUpstreamAttemptTrackerHook installs a fresh tracker whose hook runs each time the
+// execution reaches an upstream transport boundary (MarkUpstreamAttempt).
+func WithUpstreamAttemptTrackerHook(ctx context.Context, onAttempt func()) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return context.WithValue(ctx, upstreamAttemptTrackerContextKey{}, &upstreamAttemptTracker{onFirst: onFirst})
+	return context.WithValue(ctx, upstreamAttemptTrackerContextKey{}, &upstreamAttemptTracker{onAttempt: onAttempt})
 }
 
 type localWebsocketTurnTracker struct {
@@ -112,8 +112,9 @@ func MarkUpstreamAttempt(ctx context.Context) {
 	if !ok || tracker == nil {
 		return
 	}
-	if tracker.attempted.CompareAndSwap(false, true) && tracker.onFirst != nil {
-		tracker.onFirst()
+	tracker.attempted.Store(true)
+	if tracker.onAttempt != nil {
+		tracker.onAttempt()
 	}
 }
 

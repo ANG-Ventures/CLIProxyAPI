@@ -585,12 +585,12 @@ func TestApplyPatchRepairXAIWebsocketCompactionUsage(t *testing.T) {
 				}
 			}
 			// A queued barrier observes every attempt record without timing-based sleeps.
-			usage.PublishRecord(t.Context(), usage.Record{RequestID: auth.ID + "-barrier"})
+			usage.PublishRecord(t.Context(), usage.Record{TraceID: auth.ID + "-barrier"})
 			count := 0
 			for {
 				select {
 				case record := <-capture.records:
-					if record.RequestID == auth.ID+"-barrier" {
+					if record.TraceID == auth.ID+"-barrier" {
 						if count != tc.wantRecords {
 							t.Errorf("usage records=%d, want %d", count, tc.wantRecords)
 						}

@@ -36,7 +36,7 @@ type UsageReporter struct {
 	traceID              string
 	selectionID          string
 	homeSelection        *usage.HomeSelection
-	attemptID            string
+	attemptID            atomic.Pointer[string]
 	provider             string
 	baseURL              string
 	executorType         string
@@ -160,8 +160,8 @@ func NewUsageReporter(ctx context.Context, provider, model string, auth *cliprox
 		serviceTier:      usage.ServiceTierFromContext(ctx),
 		generate:         usage.GenerateFromContext(ctx),
 		stream:           usage.StreamFromContext(ctx),
-		attemptID:        usage.AttemptIDFromContext(ctx),
 	}
+	reporter.setAttemptID(usage.AttemptIDFromContext(ctx))
 	if auth != nil {
 		reporter.authID = auth.ID
 		reporter.authIndex = auth.EnsureIndex()
@@ -170,6 +170,32 @@ func NewUsageReporter(ctx context.Context, provider, model string, auth *cliprox
 		reporter.requestScopedRules = cliproxyauth.ResolveRequestScopedErrorRules(auth, requestScopedCfg)
 	}
 	return reporter
+}
+
+func (r *UsageReporter) setAttemptID(id string) { r.attemptID.Store(&id) }
+
+func (r *UsageReporter) currentAttemptID() string {
+	if id := r.attemptID.Load(); id != nil {
+		return *id
+	}
+	return ""
+}
+
+// BeginUpstreamSend gives the model request about to be sent its own attempt ID when this
+// attempt context already sent one, and moves the reporter's row to it. Call it right before
+// marking the upstream attempt; tracked HTTP clients do so for every POST.
+func (r *UsageReporter) BeginUpstreamSend(ctx context.Context) {
+	if id := usage.BeginAttemptSend(ctx); r != nil && id != "" {
+		r.setAttemptID(id)
+	}
+}
+
+// SelectServedAttempt names this reporter's request as the one whose response is delivered,
+// although the attempt context sent later requests.
+func (r *UsageReporter) SelectServedAttempt(ctx context.Context) {
+	if r != nil {
+		usage.SelectAttempt(ctx, r.currentAttemptID())
+	}
 }
 
 // SetAttemptModel changes the usage model to the actual scheduling target while
@@ -684,7 +710,8 @@ func (r *UsageReporter) buildAdditionalModelRecord(model string, detail usage.De
 		return usage.Record{}, false
 	}
 	rec := r.buildRecordForModel(model, detail, false, usage.Failure{})
-	rec.RequestID = uuid.NewString()
+	// A side row is billed on its own; the attempt belongs to the main row alone.
+	rec.RequestID, rec.AttemptID = uuid.NewString(), ""
 	if rec.HomeSelection != nil {
 		// Split billing details do not represent another scheduled request.
 		// Mark them separately without changing the primary usage metadata.
@@ -761,6 +788,8 @@ func (r *UsageReporter) publishRecord(ctx context.Context, record usage.Record) 
 	record.ResponseHeaders = internallogging.GetResponseHeaders(ctx)
 	if r != nil {
 		ctx = usage.WithCapturedIdentity(ctx, r.apiKey, r.accessProvider, r.isNativeKey)
+		// The record is authoritative: an empty attempt ID must not be refilled from ctx.
+		ctx = usage.WithAttemptID(ctx, record.AttemptID)
 	}
 	usage.PublishRecord(ctx, record)
 }
@@ -831,7 +860,7 @@ func (r *UsageReporter) buildRecordForModel(model string, detail usage.Detail, f
 		TraceID:              r.traceID,
 		SelectionID:          r.selectionID,
 		HomeSelection:        r.homeSelection,
-		AttemptID:            r.attemptID,
+		AttemptID:            r.currentAttemptID(),
 		Provider:             r.provider,
 		BaseURL:              r.baseURL,
 		ExecutorType:         r.executorType,
@@ -954,6 +983,9 @@ type usageTTFTRoundTripper struct {
 }
 
 func (t usageTTFTRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodPost {
+		t.reporter.BeginUpstreamSend(req.Context())
+	}
 	cliproxyexecutor.MarkUpstreamAttempt(req.Context())
 	t.reporter.StartResponseTTFT()
 	resp, errRoundTrip := t.base.RoundTrip(req)

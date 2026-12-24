@@ -61,8 +61,8 @@ const (
 	SelectedAuthIndexMetadataKey = "selected_auth_index"
 	// SelectedAuthIndexCallbackMetadataKey carries an optional callback invoked with the selected auth index.
 	SelectedAuthIndexCallbackMetadataKey = "selected_auth_index_callback"
-	// AttemptReceiptMetadataKey carries an optional AttemptReceipt. Dispatched fires when an
-	// attempt first reaches an upstream transport boundary; Served fires once an attempt is
+	// AttemptReceiptMetadataKey carries an optional AttemptReceipt. Dispatched fires each time an
+	// upstream request reaches a transport boundary; Served fires once an attempt is
 	// CONFIRMED serving: a non-stream success, or a stream whose bootstrap produced a first
 	// payload and is being handed downstream. Never on selection.
 	AttemptReceiptMetadataKey = "attempt_receipt"
@@ -474,15 +474,16 @@ type AttemptReceipt interface {
 
 type attemptReceiptContextKey struct{}
 
-// WithAttemptReceipt attaches the receipt from opts metadata to ctx (no-op when absent). It is
-// called on conductor entry and arms a receipt that supports it (Arm()), so only requests that
-// reach the conductor can answer served-by none.
+// WithAttemptReceipt attaches the receipt from opts metadata to ctx. It is called on conductor
+// entry and arms a receipt that supports it (Arm()), so only requests that reach the conductor
+// can answer served-by none. Without one in the metadata, a receipt inherited from an outer
+// request is hidden: a nested call must never write to the outer request's answer.
 func WithAttemptReceipt(ctx context.Context, meta map[string]any) context.Context {
-	if len(meta) == 0 {
-		return ctx
-	}
-	receipt, ok := meta[AttemptReceiptMetadataKey].(AttemptReceipt)
-	if !ok || receipt == nil {
+	receipt, _ := meta[AttemptReceiptMetadataKey].(AttemptReceipt)
+	if receipt == nil {
+		if AttemptReceiptFromContext(ctx) != nil {
+			ctx = context.WithValue(ctx, attemptReceiptContextKey{}, nil)
+		}
 		return ctx
 	}
 	if armer, okArm := receipt.(interface{ Arm() }); okArm {

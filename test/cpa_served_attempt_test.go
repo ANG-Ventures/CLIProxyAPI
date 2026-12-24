@@ -250,6 +250,9 @@ func (rig *saRig) do(t *testing.T, stream, earlyCommit bool, model string, wantR
 		}
 	}
 	out.Records = rig.capture.snapshot()
+	if len(out.Records) != wantRecords || len(out.Ingested) != wantRecords {
+		t.Fatalf("usage: got %d records / %d ingested, want exactly %d: %+v", len(out.Records), len(out.Ingested), wantRecords, out.Ingested)
+	}
 	return out
 }
 
@@ -757,10 +760,10 @@ func TestWireIdentityEarlyHeaderCommit(t *testing.T) {
 	rig.receipt("early_header_commit_stream", true, out, "200 committed (keep-alive) before any attempt was confirmed: both identity headers absent, never guessed; the usage row still carries its attempt id")
 }
 
-// Several reporters inside ONE attempt keep unique row ids and share the attempt id, even when
-// a legacy execution request id is present on the context.
+// Several reporters inside ONE attempt keep unique row ids, even when a legacy execution request
+// id is present on the context. The first row keeps the attempt id; a second one goes out without.
 func TestUsageRowsUniqueAcrossReportersSameAttempt(t *testing.T) {
-	attempt := strings.Repeat("c", 32)
+	attempt, other := coreusage.NewAttemptID(), coreusage.NewAttemptID()
 	ctx := coreusage.WithAttemptID(context.Background(), attempt)
 	ctx = coreusage.WithExecutionRequestID(ctx, "legacy-exec-id")
 	auth := &cliproxyauth.Auth{ID: "sa-multi", Provider: "codex", Index: "0123456789abcdef"}
@@ -772,20 +775,20 @@ func TestUsageRowsUniqueAcrossReportersSameAttempt(t *testing.T) {
 	capture := &saUsageCapture{prefix: "sa-multi"}
 	coreusage.RegisterPlugin(capture)
 	coreusage.PublishRecord(ctx, coreusage.Record{AuthID: "sa-multi", Model: saModel})
-	coreusage.PublishRecord(ctx, coreusage.Record{AuthID: "sa-multi", Model: saModel, AttemptID: strings.Repeat("b", 32)})
+	coreusage.PublishRecord(ctx, coreusage.Record{AuthID: "sa-multi", Model: saModel, AttemptID: other})
+	coreusage.PublishRecord(ctx, coreusage.Record{AuthID: "sa-multi", Model: saModel})
 	deadline := time.Now().Add(3 * time.Second)
-	for len(capture.snapshot()) < 2 && time.Now().Before(deadline) {
+	for len(capture.snapshot()) < 3 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	recs := capture.snapshot()
-	if len(recs) != 2 {
+	if len(recs) != 3 {
 		t.Fatalf("records %d", len(recs))
 	}
-	got := map[string]bool{}
-	for _, r := range recs {
-		got[r.AttemptID] = true
+	if recs[0].AttemptID != attempt || recs[1].AttemptID != other || recs[2].AttemptID != "" {
+		t.Fatalf("attempt ids = %q %q %q, want ctx fill, explicit, none", recs[0].AttemptID, recs[1].AttemptID, recs[2].AttemptID)
 	}
-	if !got[attempt] || !got[strings.Repeat("b", 32)] {
-		t.Fatalf("publish attempt ids = %v (ctx fill, explicit kept)", got)
+	if recs[0].RequestID == recs[1].RequestID || recs[1].RequestID == recs[2].RequestID || recs[0].RequestID == recs[2].RequestID {
+		t.Fatalf("row ids repeat: %q %q %q", recs[0].RequestID, recs[1].RequestID, recs[2].RequestID)
 	}
 }

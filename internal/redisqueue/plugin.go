@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
-	"github.com/google/uuid"
 	internallogging "github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	coresession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
@@ -75,10 +74,7 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 	if traceID == "" {
 		traceID = requestID
 	}
-	executionID := strings.TrimSpace(record.RequestID)
-	if executionID == "" {
-		executionID = uuid.NewString()
-	}
+	executionID := coreusage.NormalizeExecutionID(record.RequestID)
 	reasoningEffort := strings.TrimSpace(record.ReasoningEffort)
 	if reasoningEffort == "" {
 		reasoningEffort = coreusage.ReasoningEffortFromContext(ctx)
@@ -189,7 +185,7 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 		ExecutionID:           executionID,
 		SelectionID:           selectionID,
 		HomeSelection:         record.HomeSelection,
-		AttemptID:             strings.TrimSpace(record.AttemptID),
+		AttemptID:             coreusage.NormalizeAttemptID(record.AttemptID),
 		TraceID:               traceID,
 		SessionID:             sessionID,
 		ParentSessionID:       parentSessionID,

@@ -24,7 +24,6 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
-	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexvideo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
@@ -38,9 +37,14 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// newAttemptID mints an upstream attempt correlation ID: 32 lowercase hex (UUIDv4, no dashes).
-func newAttemptID() string {
-	return strings.ReplaceAll(uuid.NewString(), "-", "")
+// withRequestAttemptReceipt binds ctx to this request's receipt. A nested request runs inside an
+// outer attempt's context; it must not report on, or publish rows for, that attempt.
+func withRequestAttemptReceipt(ctx context.Context, meta map[string]any) context.Context {
+	ctx = cliproxyexecutor.WithAttemptReceipt(ctx, meta)
+	if coreusage.AttemptIDFromContext(ctx) != "" {
+		ctx = coreusage.WithAttemptID(ctx, "")
+	}
+	return ctx
 }
 
 func (m *Manager) newUpstreamAttemptContext(ctx context.Context) context.Context {
@@ -48,13 +52,12 @@ func (m *Manager) newUpstreamAttemptContext(ctx context.Context) context.Context
 	if RequestScopedErrorConfigFromContext(ctx) == nil {
 		ctx = WithRequestScopedErrorConfig(ctx, m.runtimeConfigSnapshot())
 	}
-	attemptID := newAttemptID()
-	ctx = coreusage.WithAttemptID(ctx, attemptID)
+	ctx = coreusage.WithAttemptID(ctx, coreusage.NewAttemptID())
 	receipt := cliproxyexecutor.AttemptReceiptFromContext(ctx)
 	if receipt == nil {
 		return cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
 	}
-	return cliproxyexecutor.WithUpstreamAttemptTrackerHook(ctx, func() { receipt.Dispatched(attemptID) })
+	return cliproxyexecutor.WithUpstreamAttemptTrackerHook(ctx, func() { receipt.Dispatched(coreusage.AttemptIDFromContext(ctx)) })
 }
 
 // newPrepareAttemptContext is the per-auth credential-preparation context: the request-scoped
@@ -84,7 +87,7 @@ func publishServedAttempt(ctx context.Context, _ map[string]any, auth *Auth) {
 	if receipt == nil {
 		return
 	}
-	receipt.Served(strings.TrimSpace(auth.EnsureIndex()), coreusage.AttemptIDFromContext(ctx))
+	receipt.Served(strings.TrimSpace(auth.EnsureIndex()), coreusage.ServeAttempt(ctx))
 }
 
 func claudeOAuthRequestCancellation(ctx context.Context, auth *Auth, err error) error {
@@ -523,7 +526,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 	ctx = withRequestRefusedAuths(ctx)
 	ctx = m.withRequestCredentialTrackingForProviders(ctx, normalized, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
-	ctx = cliproxyexecutor.WithAttemptReceipt(ctx, opts.Metadata)
+	ctx = withRequestAttemptReceipt(ctx, opts.Metadata)
 	opts = m.withPromptCacheKeyPolicy(normalized, req, opts)
 	if slices.Contains(normalized, "antigravity") {
 		m.EnsureLazyAntigravityCatalog(ctx, req.Model)
@@ -732,7 +735,7 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 	ctx = withRequestRefusedAuths(ctx)
 	ctx = m.withRequestCredentialTrackingForProviders(ctx, normalized, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
-	ctx = cliproxyexecutor.WithAttemptReceipt(ctx, opts.Metadata)
+	ctx = withRequestAttemptReceipt(ctx, opts.Metadata)
 	opts = m.withPromptCacheKeyPolicy(normalized, req, opts)
 	if slices.Contains(normalized, "antigravity") {
 		m.EnsureLazyAntigravityCatalog(ctx, req.Model)
@@ -835,7 +838,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 	ctx = withRequestRefusedAuths(ctx)
 	ctx = m.withRequestCredentialTrackingForProviders(ctx, normalized, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
-	ctx = cliproxyexecutor.WithAttemptReceipt(ctx, opts.Metadata)
+	ctx = withRequestAttemptReceipt(ctx, opts.Metadata)
 	if m.HomeEnabled() {
 		if unlockSession := m.lockHomeWebsocketSession(ctx, opts); unlockSession != nil {
 			defer unlockSession()
