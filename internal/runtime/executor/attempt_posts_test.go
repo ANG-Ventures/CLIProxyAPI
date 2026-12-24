@@ -133,8 +133,8 @@ func TestAttemptPostsCompressionFallbackMintsAnIDPerPost(t *testing.T) {
 	}
 }
 
-// The conductor runs the executor again in the same attempt context after a 401 refresh. Each run
-// is its own POST.
+// The conductor runs the executor again after a 401 refresh. Each run is its own POST, on the same
+// seat.
 func TestAttemptPostsUnauthorizedRefreshMintsAnIDPerPost(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(streamName(stream), func(t *testing.T) {
