@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	"github.com/google/uuid"
 	internallogging "github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	coresession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
@@ -74,7 +75,10 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 	if traceID == "" {
 		traceID = requestID
 	}
-	executionID := coreusage.NormalizeExecutionID(record.RequestID)
+	executionID := strings.TrimSpace(record.RequestID)
+	if executionID == "" {
+		executionID = uuid.NewString()
+	}
 	reasoningEffort := strings.TrimSpace(record.ReasoningEffort)
 	if reasoningEffort == "" {
 		reasoningEffort = coreusage.ReasoningEffortFromContext(ctx)
@@ -185,7 +189,6 @@ func (p *usageQueuePlugin) HandleUsage(ctx context.Context, record coreusage.Rec
 		ExecutionID:           executionID,
 		SelectionID:           selectionID,
 		HomeSelection:         record.HomeSelection,
-		AttemptID:             coreusage.NormalizeAttemptID(record.AttemptID),
 		TraceID:               traceID,
 		SessionID:             sessionID,
 		ParentSessionID:       parentSessionID,
@@ -247,7 +250,6 @@ type queuedUsageDetail struct {
 	ExecutionID           string                      `json:"execution_id,omitempty"`
 	SelectionID           string                      `json:"selection_id,omitempty"`
 	HomeSelection         *coreusage.HomeSelection    `json:"home_selection,omitempty"`
-	AttemptID             string                      `json:"attempt_id,omitempty"`
 	TraceID               string                      `json:"trace_id,omitempty"`
 	SessionID             string                      `json:"session_id,omitempty"`
 	ParentSessionID       string                      `json:"parent_session_id,omitempty"`

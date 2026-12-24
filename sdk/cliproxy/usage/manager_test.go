@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 	"weak"
-
-	"github.com/google/uuid"
 )
 
 func TestStreamFromContextDefaultsMissingToFalse(t *testing.T) {
@@ -374,25 +372,24 @@ func TestManagerDoneClosesImmediatelyWhenNeverStarted(t *testing.T) {
 }
 
 func TestManagerDoneWaitsForInFlightAndQueuedRecords(t *testing.T) {
-	want := []string{uuid.NewString(), uuid.NewString(), uuid.NewString()}
 	mgr := NewManager(8)
 	plugin := &barrierManagerPlugin{
-		blockID: want[0],
+		blockID: "rec-1",
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 	}
 	t.Cleanup(plugin.releaseBarrier)
 	mgr.Register(plugin)
 
-	mgr.Publish(context.Background(), Record{RequestID: want[0]})
+	mgr.Publish(context.Background(), Record{RequestID: "rec-1"})
 	select {
 	case <-plugin.entered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for rec-1 to enter plugin")
 	}
 
-	mgr.Publish(context.Background(), Record{RequestID: want[1]})
-	mgr.Publish(context.Background(), Record{RequestID: want[2]})
+	mgr.Publish(context.Background(), Record{RequestID: "rec-2"})
+	mgr.Publish(context.Background(), Record{RequestID: "rec-3"})
 
 	// Concurrent Stop calls must be idempotent and safe.
 	var stopWG sync.WaitGroup
@@ -424,6 +421,7 @@ func TestManagerDoneWaitsForInFlightAndQueuedRecords(t *testing.T) {
 	}
 
 	got := plugin.ids()
+	want := []string{"rec-1", "rec-2", "rec-3"}
 	if len(got) != len(want) {
 		t.Fatalf("delivered = %v, want %v", got, want)
 	}

@@ -2304,10 +2304,6 @@ type UsageRecord struct {
 	TraceID string
 	// SelectionID identifies the scheduler selection decision that produced this usage record when available.
 	SelectionID string
-	// AttemptID is the upstream attempt correlation ID (32 lowercase hex), equal to
-	// x-pool-route-id for that attempt. At most one row carries it; side rows (tool usage,
-	// credential feedback) have none. Not a row identity.
-	AttemptID string
 	// Provider identifies the upstream provider.
 	Provider string
 	// BaseURL is the upstream base URL configured for the request/credential when available.

@@ -38,11 +38,11 @@ import (
 )
 
 // withRequestAttemptReceipt binds ctx to this request's receipt. A nested request runs inside an
-// outer attempt's context; it must not report on, or publish rows for, that attempt.
+// outer attempt's context; it must neither report on that attempt nor move its ID.
 func withRequestAttemptReceipt(ctx context.Context, meta map[string]any) context.Context {
 	ctx = cliproxyexecutor.WithAttemptReceipt(ctx, meta)
-	if coreusage.AttemptIDFromContext(ctx) != "" {
-		ctx = coreusage.WithAttemptID(ctx, "")
+	if cliproxyexecutor.AttemptIDFromContext(ctx) != "" {
+		ctx = cliproxyexecutor.WithAttemptID(ctx, "")
 	}
 	return ctx
 }
@@ -52,12 +52,12 @@ func (m *Manager) newUpstreamAttemptContext(ctx context.Context) context.Context
 	if RequestScopedErrorConfigFromContext(ctx) == nil {
 		ctx = WithRequestScopedErrorConfig(ctx, m.runtimeConfigSnapshot())
 	}
-	ctx = coreusage.WithAttemptID(ctx, coreusage.NewAttemptID())
+	ctx = cliproxyexecutor.WithAttemptID(ctx, cliproxyexecutor.NewAttemptID())
 	receipt := cliproxyexecutor.AttemptReceiptFromContext(ctx)
 	if receipt == nil {
 		return cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
 	}
-	return cliproxyexecutor.WithUpstreamAttemptTrackerHook(ctx, func() { receipt.Dispatched(coreusage.AttemptIDFromContext(ctx)) })
+	return cliproxyexecutor.WithUpstreamAttemptTrackerHook(ctx, func() { receipt.Dispatched(cliproxyexecutor.AttemptIDFromContext(ctx)) })
 }
 
 // newPrepareAttemptContext is the per-auth credential-preparation context: the request-scoped
@@ -87,7 +87,7 @@ func publishServedAttempt(ctx context.Context, _ map[string]any, auth *Auth) {
 	if receipt == nil {
 		return
 	}
-	receipt.Served(strings.TrimSpace(auth.EnsureIndex()), coreusage.ServeAttempt(ctx))
+	receipt.Served(strings.TrimSpace(auth.EnsureIndex()), cliproxyexecutor.ServeAttempt(ctx))
 }
 
 func claudeOAuthRequestCancellation(ctx context.Context, auth *Auth, err error) error {

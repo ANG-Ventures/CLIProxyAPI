@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	internallogging "github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	log "github.com/sirupsen/logrus"
 )
@@ -23,8 +24,7 @@ const AutoServiceTier = "auto"
 
 // Record contains the usage statistics captured for a single provider request.
 type Record struct {
-	// RequestID uniquely identifies this specific model execution instance (UUID v4). Publish
-	// replaces a missing, malformed or already published ID with a fresh UUID.
+	// RequestID uniquely identifies this specific model execution instance (UUID v4).
 	RequestID string
 	// TraceID identifies the parent inbound HTTP request when available (8-character hex).
 	TraceID string
@@ -32,13 +32,7 @@ type Record struct {
 	SelectionID string
 	// HomeSelection carries deferred accounting for reused Home dispatches.
 	HomeSelection *HomeSelection
-	// AttemptID identifies the upstream attempt (32 lowercase hex) that produced this record.
-	// Only the attempt's main row carries it: a side row (tool usage, credential feedback) has
-	// none, and Publish drops a malformed ID or one an earlier row already carried.
-	// It equals the x-pool-route-id response header when that attempt served or was the last
-	// dispatched attempt of a failed request.
-	AttemptID string
-	Provider  string
+	Provider      string
 	// BaseURL stores the configured upstream base URL when available.
 	BaseURL string
 	// ExecutorType stores the concrete executor type that handled the request.
@@ -163,7 +157,6 @@ type serviceTierContextKey struct{}
 type generateContextKey struct{}
 type streamContextKey struct{}
 type executionRequestIDContextKey struct{}
-type attemptIDContextKey struct{}
 type executionTraceIDContextKey struct{}
 type selectionIDContextKey struct{}
 type apiKeyContextKey struct{}
@@ -869,7 +862,11 @@ func (m *Manager) Publish(ctx context.Context, record Record) {
 		return
 	}
 	if strings.TrimSpace(record.RequestID) == "" {
-		record.RequestID = ExecutionRequestIDFromContext(ctx)
+		if reqID := ExecutionRequestIDFromContext(ctx); reqID != "" {
+			record.RequestID = reqID
+		} else {
+			record.RequestID = uuid.NewString()
+		}
 	}
 	if strings.TrimSpace(record.TraceID) == "" {
 		if trID := TraceIDFromContext(ctx); trID != "" {
@@ -886,10 +883,6 @@ func (m *Manager) Publish(ctx context.Context, record Record) {
 			record.SelectionID = selID
 		}
 	}
-	if strings.TrimSpace(record.AttemptID) == "" {
-		record.AttemptID = AttemptIDFromContext(ctx)
-	}
-	claimRowIdentity(&record)
 	if strings.TrimSpace(record.APIKey) == "" {
 		if key := APIKeyFromContext(ctx); key != "" {
 			record.APIKey = key

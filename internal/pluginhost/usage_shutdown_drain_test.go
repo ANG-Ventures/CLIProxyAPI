@@ -57,7 +57,7 @@ func TestHostDrainUsageContextWaitsForApplyConfigAsyncPostReplay(t *testing.T) {
 			if errUnmarshal := json.Unmarshal(request, &rec); errUnmarshal != nil {
 				return nil, errUnmarshal
 			}
-			if rec.RequestID == "held-record-1" {
+			if rec.RequestID == "held-1" {
 				heldOnce.Do(func() { close(heldReplayStarted) })
 				<-releaseHeldReplay
 			}
@@ -97,7 +97,7 @@ func TestHostDrainUsageContextWaitsForApplyConfigAsyncPostReplay(t *testing.T) {
 	h.RegisterUsagePluginsTo(mgr)
 	heldDispatched := make(chan struct{})
 	mgr.Register(coreUsagePluginFunc(func(_ context.Context, record coreusage.Record) {
-		if record.RequestID == "held-record-1" {
+		if record.RequestID == "held-1" {
 			close(heldDispatched)
 		}
 	}))
@@ -110,7 +110,7 @@ func TestHostDrainUsageContextWaitsForApplyConfigAsyncPostReplay(t *testing.T) {
 	}()
 
 	waitForHostTestSignal(t, replacementRegisterStarted, "replacement registration start")
-	mgr.Publish(context.Background(), coreusage.Record{RequestID: "held-record-1", Provider: "openai", Model: "gpt-5.4"})
+	mgr.Publish(context.Background(), coreusage.Record{RequestID: "held-1", Provider: "openai", Model: "gpt-5.4"})
 	waitForHostTestSignal(t, heldDispatched, "held-1 queued into pluginhost pending buffer")
 
 	releaseRegOnce.Do(func() { close(releaseReplacementRegister) })
@@ -158,7 +158,7 @@ func TestHostDrainUsageContextWaitsForApplyConfigAsyncPostReplay(t *testing.T) {
 	deliveryMu.Lock()
 	gotDelivered := append([]string(nil), delivered...)
 	deliveryMu.Unlock()
-	if want := []string{"held-record-1", "post-during-replay"}; !slices.Equal(gotDelivered, want) {
+	if want := []string{"held-1", "post-during-replay"}; !slices.Equal(gotDelivered, want) {
 		t.Fatalf("delivered = %v, want %v", gotDelivered, want)
 	}
 }

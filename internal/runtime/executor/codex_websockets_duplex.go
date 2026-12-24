@@ -1012,13 +1012,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				metadataMu.Unlock()
 				wakeWriter()
 				if !establishing {
-					// A client create is its own upstream request; an automatic successor was
-					// never requested, so its row names no attempt.
-					attemptID := ""
-					if !automatic {
-						attemptID = coreusage.NewAttemptID()
-					}
-					reporter = helps.NewExecutorUsageReporter(coreusage.WithAttemptID(followupCtx, attemptID), e, req.Model, auth)
+					reporter = helps.NewExecutorUsageReporter(followupCtx, e, req.Model, auth)
 					reporter.SetCodexWebsocketMetadata(current.clientBody)
 					if automatic {
 						effortUpdate = reporter.InheritCodexEffort(sess.parentEffort(parent))
@@ -1109,7 +1103,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 				ambiguous := failedID == "" && ((len(pending) > 0 && responseActive) || len(unacknowledgedSteers) > 0)
 				if len(pending) > 0 && !currentFailure && !ambiguous {
 					eventPrepared, pending = pending[0], pending[1:]
-					eventReporter = helps.NewExecutorUsageReporter(coreusage.WithAttemptID(followupCtx, coreusage.NewAttemptID()), e, req.Model, auth)
+					eventReporter = helps.NewExecutorUsageReporter(followupCtx, e, req.Model, auth)
 					eventReporter.SetCodexWebsocketMetadata(eventPrepared.clientBody)
 					sess.inheritEffort(eventReporter, eventPrepared.clientBody)
 					terminalDeliveryPending = true

@@ -411,7 +411,6 @@ func binaryFields(value any, visit func(string, any)) bool {
 		visit("RequestID", &x.RequestID)
 		visit("TraceID", &x.TraceID)
 		visit("SelectionID", &x.SelectionID)
-		visit("AttemptID", &x.AttemptID)
 		visit("Provider", &x.Provider)
 		visit("BaseURL", &x.BaseURL)
 		visit("ExecutorType", &x.ExecutorType)

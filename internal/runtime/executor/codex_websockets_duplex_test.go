@@ -245,8 +245,6 @@ func TestCodexDuplexSteeringLifecycle(t *testing.T) {
 			ctx = core.WithWebsocketInput(core.WithDownstreamWebsocket(ctx), input)
 			ctx = coreusage.WithRequestedModelAlias(ctx, t.Name())
 			ctx = coreusage.WithHomeSelection(ctx, coreusage.HomeSelection{Model: "home-route"})
-			dispatched := coreusage.NewAttemptID()
-			ctx = coreusage.WithAttemptID(ctx, dispatched)
 			capture := &codexResponseModelUsageCapture{alias: t.Name(), records: make(chan coreusage.Record, 8)}
 			coreusage.RegisterNamedPlugin(t.Name(), capture)
 			t.Cleanup(func() { coreusage.RegisterNamedPlugin(t.Name(), codexResponseModelNoopUsagePlugin{}) })
@@ -326,11 +324,6 @@ func TestCodexDuplexSteeringLifecycle(t *testing.T) {
 					t.Fatal("duplex responses share an execution ID")
 				}
 				ids[record.RequestID] = true
-				// Turn 1 is an automatic successor nobody requested; turn 2 is a new create.
-				switch id := record.AttemptID; {
-				case turn == 0 && id != dispatched, turn == 1 && id != "", turn == 2 && (id == dispatched || coreusage.NormalizeAttemptID(id) == ""):
-					t.Fatalf("turn %d attempt id = %q (dispatched %q)", turn, id, dispatched)
-				}
 			}
 			for _, key := range []string{"accepted", "boundary", "pending", "successor", "failed"} {
 				if !seen[key] {

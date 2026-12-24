@@ -23,9 +23,9 @@ const ginCPATraceStateKey = "__cpa_trace_state__"
 const CPAServedByHeader = "x-pool-served-by"
 
 // CPARouteIDHeader is the relay's existing attempt-correlation header: 32 lowercase hex (UUID,
-// no dashes). It names the serving attempt, or on a non-2xx answer the LAST dispatched attempt
-// (whose main usage row carries the same AttemptID and Failed=true). Absent when no attempt reached
-// an upstream transport boundary (no dispatch), so "none"+absent = no dispatch and
+// no dashes). It names the serving attempt, or on a non-2xx answer the LAST dispatched attempt.
+// It exists only on the wire: no usage row carries it. Absent when no attempt reached an upstream
+// transport boundary (no dispatch), so "none"+absent = no dispatch and
 // "none"+route id = dispatched attempts all failed.
 const CPARouteIDHeader = "x-pool-route-id"
 
