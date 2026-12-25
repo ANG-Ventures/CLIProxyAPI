@@ -2,43 +2,72 @@ package brandalias
 
 import "strings"
 
-// Metadata keys the host publishes on the intercept request (sdk/cliproxy/executor
-// metadata keys; strings survive the plugin RPC sanitizer).
-const (
-	metaAffinityProvider = "session_affinity_provider"
-)
+// metaAffinityProvider is the metadata key the host publishes the selected
+// login's provider under on every after-auth intercept request
+// (sdk/cliproxy/executor SessionAffinityProviderMetadataKey, set by
+// WithSelectedProvider).
+const metaAffinityProvider = "session_affinity_provider"
 
-// ResolveLane names the raw executor lane an after-auth request is bound for.
-// ToFormat is the selected upstream protocol (set after credential selection);
-// it is unambiguous for antigravity, claude and gemini. codex and openai
-// ToFormats are shared by several providers, all of which are policy
-// exceptions or relay loopbacks, so they resolve to "" with a reason unless the
-// host's affinity-provider metadata names one. "" means pass-through.
-func ResolveLane(toFormat string, metadata map[string]any) (lane, reason string) {
-	if provider, ok := metadata[metaAffinityProvider].(string); ok {
-		if p := canonicalLane(provider); p != "" {
-			switch p {
-			case "antigravity", "claude", "gemini", "codex", "xai", "kimi":
-				return p, ""
-			}
-		}
+// Route is where an after-auth request is bound for, and how that was decided.
+type Route struct {
+	// Lane is the raw executor lane; "" means pass-through, and Reason says why.
+	Lane   string
+	Reason string
+	// Provider is the provider the host selected; "" when it named none.
+	Provider string
+	// FromFormat reports that Provider did not decide the route (absent, or not
+	// in the policy table), so the wire format did.
+	FromFormat bool
+}
+
+// Reported tells whether the policy has no verdict for this destination, so
+// passing it through needs someone to look at it.
+func (r Route) Reported() bool {
+	return r.Reason == ReasonProviderUnlisted || r.Reason == ReasonProviderUnknown
+}
+
+// ResolveLane names the lane of a request from the selected provider. Only when
+// the provider is absent or unlisted does the wire format (toFormat) decide:
+// antigravity, claude and gemini name their lane; openai and codex are shared by
+// several vendors and never do.
+func ResolveLane(toFormat string, metadata map[string]any) Route {
+	r := Route{Provider: selectedProvider(metadata)}
+	if lane := canonicalLane(r.Provider); isPolicyLane(lane) {
+		r.Lane = lane
+		return r
 	}
-	switch strings.ToLower(strings.TrimSpace(toFormat)) {
-	case "antigravity":
-		return "antigravity", ""
-	case "claude":
-		return "claude", ""
-	case "gemini":
-		return "gemini", ""
-	case "codex":
+	if relayProviders[r.Provider] {
+		r.Reason = ReasonOpenAITargetSkipped
+		return r
+	}
+	r.FromFormat = true
+	format := strings.ToLower(strings.TrimSpace(toFormat))
+	switch {
+	case format == "antigravity" || format == "claude" || format == "gemini":
+		r.Lane = format
+	case format == "":
+		r.Reason = ReasonToFormatUnset
+	case r.Provider != "":
+		r.Reason = ReasonProviderUnlisted
+	case format == "codex":
 		// codex or xai: both OFF by policy.
-		return "", "policy_exception"
-	case "openai":
-		// kimi (OFF) or an openai-compatibility target: the latter is relay
-		// loopback already scrubbed by apx/bpx (one aliaser per lane).
-		return "", "openai_target_skipped"
-	case "":
-		return "", "to_format_unset"
+		r.Reason = ReasonPolicyException
+	case format == "openai":
+		r.Reason = ReasonProviderUnknown
+	default:
+		r.Reason = ReasonUnknownLane
 	}
-	return "", "unknown_lane"
+	return r
+}
+
+// selectedProvider reads the provider from the host metadata. "mixed" and "home"
+// are selection pools, not providers: a host that does not publish the selected
+// provider leaves them in the key.
+func selectedProvider(metadata map[string]any) string {
+	provider, _ := metadata[metaAffinityProvider].(string)
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "mixed" || provider == "home" {
+		return ""
+	}
+	return provider
 }

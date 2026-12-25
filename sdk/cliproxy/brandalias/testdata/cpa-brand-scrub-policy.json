@@ -1,0 +1,25 @@
+{
+  "default": "on",
+  "exceptions": {
+    "codex": "off",
+    "openai": "off",
+    "xai": "off",
+    "kimi": "off"
+  },
+  "required_on": [
+    "claude",
+    "anthropic",
+    "antigravity",
+    "gemini",
+    "google"
+  ],
+  "lane_aliases": {
+    "openai": "codex",
+    "chatgpt": "codex",
+    "grok": "xai",
+    "moonshot": "kimi",
+    "gemini": "antigravity",
+    "google": "antigravity",
+    "anthropic": "claude"
+  }
+}

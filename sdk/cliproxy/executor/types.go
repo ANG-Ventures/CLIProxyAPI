@@ -2,8 +2,10 @@ package executor
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/url"
+	"strings"
 
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
@@ -102,6 +104,8 @@ const (
 	// SessionAffinityProviderMetadataKey carries the affinity selection namespace
 	// (provider string, e.g. the literal "mixed" pool key) used by SessionAffinitySelector.Pick,
 	// so OnResult keys the session cache identically to how selection read it.
+	// After-auth interceptors see the selected login's provider here instead
+	// (WithSelectedProvider).
 	SessionAffinityProviderMetadataKey = "session_affinity_provider"
 	// SessionAffinityModelMetadataKey carries the model used during session affinity selection.
 	SessionAffinityModelMetadataKey = "session_affinity_model"
@@ -109,6 +113,22 @@ const (
 	// to a different credential than the session's previously bound or attempted auth.
 	CrossAccountFailoverMetadataKey = "cross_account_failover"
 )
+
+// WithSelectedProvider returns a copy of metadata for an after-auth interceptor
+// that names the selected login's provider. Selection leaves the pool name
+// ("mixed", "home") or nothing in that key, and OnResult still needs that value,
+// so the caller's map is not changed. An empty provider changes nothing.
+func WithSelectedProvider(metadata map[string]any, provider string) map[string]any {
+	out := maps.Clone(metadata)
+	if provider = strings.TrimSpace(provider); provider == "" {
+		return out
+	}
+	if out == nil {
+		out = make(map[string]any, 1)
+	}
+	out[SessionAffinityProviderMetadataKey] = provider
+	return out
+}
 
 // Request encapsulates the translated payload that will be sent to a provider executor.
 type Request struct {

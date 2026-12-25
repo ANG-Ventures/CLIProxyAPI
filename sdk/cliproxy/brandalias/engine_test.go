@@ -2,6 +2,8 @@ package brandalias
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -287,15 +289,82 @@ func TestDeterministicAcrossRequests(t *testing.T) {
 }
 
 func TestResolveLane(t *testing.T) {
-	for _, c := range []struct{ to, lane, reason string }{
-		{"antigravity", "antigravity", ""}, {"claude", "claude", ""}, {"gemini", "gemini", ""},
-		{"codex", "", "policy_exception"}, {"openai", "", "provider_unknown"}, {"", "", "to_format_unset"}, {"interactions", "", "unknown_lane"},
+	for _, c := range []struct {
+		to, provider string
+		want         Route
+	}{
+		// The provider decides, whatever the wire format.
+		{"antigravity", "antigravity", Route{Lane: "antigravity", Provider: "antigravity"}},
+		{"claude", "claude", Route{Lane: "claude", Provider: "claude"}},
+		{"gemini", "vertex", Route{Lane: "gemini", Provider: "vertex"}},
+		{"codex", "xai", Route{Lane: "xai", Provider: "xai"}},
+		{"openai", "Kimi", Route{Lane: "kimi", Provider: "kimi"}},
+		{"openai-response", "openai-compatible-claude", Route{Reason: "openai_target_skipped", Provider: "openai-compatible-claude"}},
+		// No provider, or one the policy does not list: the format decides.
+		{"antigravity", "", Route{Lane: "antigravity", FromFormat: true}},
+		{"claude", "home", Route{Lane: "claude", FromFormat: true}},
+		{"gemini", "mixed", Route{Lane: "gemini", FromFormat: true}},
+		{"claude", "copilot", Route{Lane: "claude", Provider: "copilot", FromFormat: true}},
+		{"codex", "", Route{Reason: "policy_exception", FromFormat: true}},
+		{"openai", "", Route{Reason: "provider_unknown", FromFormat: true}},
+		{"openai", "acme", Route{Reason: "provider_unlisted", Provider: "acme", FromFormat: true}},
+		{"", "acme", Route{Reason: "to_format_unset", Provider: "acme", FromFormat: true}},
+		{"interactions", "", Route{Reason: "unknown_lane", FromFormat: true}},
 	} {
-		if lane, reason := ResolveLane(c.to, nil); lane != c.lane || reason != c.reason {
-			t.Fatalf("%q: got (%q,%q) want (%q,%q)", c.to, lane, reason, c.lane, c.reason)
+		if got := ResolveLane(c.to, map[string]any{metaAffinityProvider: c.provider}); got != c.want {
+			t.Errorf("format %q provider %q: got %+v want %+v", c.to, c.provider, got, c.want)
 		}
 	}
-	if lane, _ := ResolveLane("openai", map[string]any{metaAffinityProvider: "kimi"}); lane != "kimi" {
-		t.Fatalf("affinity provider must win: %q", lane)
+}
+
+// The providers configured on the fleet, each on the format the host sends it
+// on. aliased is what the plugin did before it was told the provider.
+func TestConfiguredProviderVerdictsUnchanged(t *testing.T) {
+	e := enabledEngine(t, "enabled: true\nmode: enabled\nlanes: [antigravity]\n")
+	for _, c := range []struct {
+		provider, toFormat string
+		aliased            bool
+	}{
+		{"antigravity", "antigravity", true},
+		{"codex", "codex", false},
+		{"xai", "codex", false},
+		{"kimi", "openai", false},
+		{"openai-compatible-claude", "openai", false},
+	} {
+		// "mixed" is what the host sent before.
+		for _, sent := range []string{"mixed", c.provider} {
+			_, d := e.InterceptRequest(pluginapi.RequestInterceptRequest{RequestID: "r", SourceFormat: "openai", ToFormat: c.toFormat, Metadata: map[string]any{metaAffinityProvider: sent}, Body: []byte(`{"model":"m","messages":[{"role":"user","content":"hermes"}]}`)})
+			if d.Handled != c.aliased {
+				t.Errorf("%s sent as %q: aliased=%v, want %v (%+v)", c.provider, sent, d.Handled, c.aliased, d)
+			}
+			if sent == c.provider && d.FormatFallbacks != 0 {
+				t.Errorf("%s: decided by the format, want the provider (%+v)", c.provider, d)
+			}
+		}
+	}
+}
+
+// Each request the wire format decided is counted per provider and format, and
+// its wirelog row carries the provider and the count.
+func TestFormatFallbacksCounted(t *testing.T) {
+	spool := filepath.Join(t.TempDir(), "wirelog.jsonl")
+	e := enabledEngine(t, "enabled: true\nmode: enabled\nlanes: [antigravity]\nwirelog-spool: "+spool+"\n")
+	for i, c := range []struct {
+		provider string
+		want     int64
+	}{{"acme", 1}, {"acme", 2}, {"", 1}, {"kimi", 0}, {"acme", 3}} {
+		_, d := e.InterceptRequest(pluginapi.RequestInterceptRequest{RequestID: "r", SourceFormat: "openai", ToFormat: "openai", Metadata: map[string]any{metaAffinityProvider: c.provider}, Body: []byte(`{}`)})
+		if d.FormatFallbacks != c.want {
+			t.Fatalf("request %d (%q): count %d, want %d", i, c.provider, d.FormatFallbacks, c.want)
+		}
+	}
+	raw, err := os.ReadFile(spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	last := gjson.Parse(rows[len(rows)-1])
+	if len(rows) != 5 || last.Get("provider").Str != "acme" || last.Get("reason").Str != "provider_unlisted" || last.Get("formatFallbacks").Int() != 3 {
+		t.Fatalf("wirelog: %d rows, last %s", len(rows), last.Raw)
 	}
 }

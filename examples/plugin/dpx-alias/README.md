@@ -34,13 +34,23 @@ cases) is vendored as the gold set (`sdk/cliproxy/brandalias/testdata`).
 
 ## Lanes and policy (baked, not configurable)
 
-| lane (raw executor lane) | policy | plugin |
+The host names the selected login's provider on every after-auth call (metadata
+`session_affinity_provider`), and the provider decides the lane. The wire format
+(`ToFormat`) decides only when the provider is absent or not in the policy table;
+those requests are counted in the row's `formatFallbacks`.
+
+| provider | policy | plugin |
 |---|---|---|
-| `antigravity` (ToFormat antigravity) | MUST be ON | aliased when listed in `lanes` |
-| `gemini` (ToFormat gemini: gemini/vertex/aistudio creds) | MUST be ON | aliased when listed |
-| `claude` (ToFormat claude, native route) | MUST be ON | aliased when listed; see the one-aliaser invariant below |
-| `codex`, `xai` (ToFormat codex) | OFF | refused at configure time if listed; pass-through (`policy_exception`) |
-| `kimi`, `openai-compatibility` (ToFormat openai) | OFF / relay loopback | pass-through (`policy_exception` / `openai_target_skipped`) |
+| `antigravity` | MUST be ON | aliased when listed in `lanes` |
+| `gemini`, `vertex`, `aistudio` | MUST be ON | aliased when `gemini` is listed |
+| `claude` (native route) | MUST be ON | aliased when listed; see the one-aliaser invariant below |
+| `codex`, `openai`, `xai`, `kimi` | OFF | refused at configure time if listed; pass-through (`policy_exception`) |
+| `openai-compatible-claude` (our own relay) | aliased by the relay | pass-through (`openai_target_skipped`) |
+| any other, on a shared format such as openai or codex | no verdict yet | pass-through, reported: `provider_unlisted` rows and one line on the host's stderr |
+| none named, on the openai format | unknown | pass-through, reported the same way as `provider_unknown` |
+
+The table is generated from `testdata/cpa-brand-scrub-policy.json` (`go generate`
+in `sdk/cliproxy/brandalias`).
 
 **One aliaser per lane (claude).** The in-executor DPX aliaser
 (`dpx-content-alias.enabled`, the Claude native route on the d-family units)
@@ -53,8 +63,9 @@ the Studio main cpa `dpx-content-alias` is off; on the DPX units the plugin
 must not list `claude`.
 
 **openai-compatibility targets** (relay front doors on loopback: bpr/dlr/...)
-are already scrubbed by apx/bpx. ToFormat `openai` resolves to no lane and
-passes through, so the plugin can never double-alias them.
+are already scrubbed by apx/bpx. The plugin never aliases an openai-compatibility
+entry; the relay entry (`claude`) is named in `relayProviders` (`policy.go`), and
+any other entry is reported as a new vendor.
 
 ## Fail-closed rules
 
@@ -93,14 +104,14 @@ required lane goes red" check.
 ## Wirelog row (digest-only, no content, no headers)
 
 ```json
-{"v":2,"capture":"cpa-alias","lane":"cpa-antigravity","mode":"shadow","reqId":"…","sourceFormat":"openai","toFormat":"antigravity","stream":false,"handled":false,"reason":"shadow","bytes":319,"brandTokensIn":6,"brandTokens":0,"symbols":5,"durationMs":0,"ts":"…","host":"…","id":"<pid>-<n>"}
+{"v":2,"capture":"cpa-alias","lane":"cpa-antigravity","provider":"antigravity","formatFallbacks":0,"mode":"shadow","reqId":"…","sourceFormat":"openai","toFormat":"antigravity","stream":false,"handled":false,"reason":"shadow","bytes":319,"brandTokensIn":6,"brandTokens":0,"symbols":5,"durationMs":0,"ts":"…","host":"…","id":"<pid>-<n>"}
 ```
 
 `brandTokens` is counted over the WHOLE body that would leave (case-folded,
 `-`/`_` removed), not only the prose, so a brand word left in a schema key or an
 unwalked field shows up as a non-zero count instead of being hidden. `reason`
 vocabulary: `ok`, `shadow`, `disabled`, `lane_not_enabled`, `policy_exception`,
-`openai_target_skipped`, `unknown_lane`, `to_format_unset`,
+`openai_target_skipped`, `provider_unlisted`, `provider_unknown`, `unknown_lane`, `to_format_unset`,
 `unsupported_source_format`, `invalid_json`, `walk_error`, `decode_error`,
 `no_request_state`.
 

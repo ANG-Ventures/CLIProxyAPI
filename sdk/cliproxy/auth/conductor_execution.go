@@ -1629,7 +1629,7 @@ func prepareRequestAfterAuth(ctx context.Context, executor ProviderExecutor, aut
 		Stream:         opts.Stream,
 		Headers:        cloneRequestHeaders(opts.Headers),
 		Body:           req.Payload,
-		Metadata:       maps.Clone(opts.Metadata),
+		Metadata:       cliproxyexecutor.WithSelectedProvider(opts.Metadata, provider),
 	})
 	prevHeaders := opts.Headers
 	opts.Headers = mergeRequestHeaders(opts.Headers, resp.Headers, resp.ClearHeaders)

@@ -346,6 +346,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 			}
 			if opts.RequestAfterAuthInterceptor != nil {
 				interceptReq.ToFormat = sdktranslator.FromString("codex")
+				interceptReq.Metadata = cliproxyexecutor.WithSelectedProvider(opts.Metadata, auth.Provider)
 				resp := opts.RequestAfterAuthInterceptor(streamCtx, interceptReq)
 				curHeaders = mergeAfterHeaders(curHeaders, resp.Headers, resp.ClearHeaders)
 				if len(resp.Body) > 0 {
