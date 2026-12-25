@@ -60,7 +60,9 @@ func GinLogrusLogger() gin.HandlerFunc {
 				requestID = generatedID
 				SetGinRequestID(c, requestID)
 				ctx := WithRequestID(c.Request.Context(), requestID)
-				c.Request = c.Request.WithContext(ctx)
+				attempts := newAttemptLog(requestID, c.Request)
+				defer attempts.Close()
+				c.Request = c.Request.WithContext(withAttemptLog(ctx, attempts))
 			}
 		}
 

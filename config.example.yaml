@@ -1512,6 +1512,11 @@ observability:
     # Record proxy request/response logs. Management requests are excluded.
     request-log: false
 
+    # Write one JSON line per upstream attempt when its reply ends ("event":"upstream_attempt"): request id, path,
+    # status, asked and served model, the caller's session headers, token counts (null when the reply was cut).
+    # No key, account or content.
+    attempt-log: false
+
   usage:
     # When false, disable in-memory usage statistics aggregation
     usage-statistics-enabled: false

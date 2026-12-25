@@ -32,6 +32,7 @@ jobs:
             ./internal/redisqueue/... ./internal/runtime/executor/... ./internal/config/... \
             ./sdk/auth/... ./internal/cmd/... ./internal/client/xai/...
           go test ./test/ -run 'TestResetWeightedScheduler'
+          go test ./test/ -run 'TestAttemptLog'
           go test ./sdk/cliproxy/ -run 'DPXClaudeExtraModels'
           go test ./sdk/cliproxy/ ./internal/watcher/ -run 'UnsafeUnitConfig'
           go test ./sdk/api/handlers/ -run 'TestHandlerModelRouterDirectExecutorRunsAfterAuthInterceptor'

@@ -104,6 +104,10 @@ type Config struct {
 	// When exceeded, the oldest error log files are deleted. Default is 10. Set to 0 to disable cleanup.
 	ErrorLogsMaxFiles int `yaml:"error-logs-max-files" json:"error-logs-max-files"`
 
+	// AttemptLog writes one JSON line per upstream attempt to the application log: request id, path, status,
+	// asked and served model, the caller's session headers and the token counts. Never a key or an account.
+	AttemptLog bool `yaml:"attempt-log" json:"attempt-log"`
+
 	// UsageStatisticsEnabled toggles in-memory usage aggregation; when false, usage data is discarded.
 	UsageStatisticsEnabled bool `yaml:"usage-statistics-enabled" json:"usage-statistics-enabled"`
 
