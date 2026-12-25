@@ -28,11 +28,12 @@ jobs:
       - name: Test
         run: |
           go test ./sdk/cliproxy/executor/... ./sdk/cliproxy/auth/... ./sdk/cliproxy/usage/... \
-            ./sdk/cliproxy/resetweighted/... \
+            ./sdk/cliproxy/resetweighted/... ./sdk/cliproxy/brandalias/... \
             ./internal/redisqueue/... ./internal/runtime/executor/... ./internal/config/... \
             ./sdk/auth/... ./internal/cmd/... ./internal/client/xai/...
           go test ./test/ -run 'TestResetWeightedScheduler'
           go test ./sdk/cliproxy/ -run 'DPXClaudeExtraModels'
+          go test ./sdk/api/handlers/ -run 'TestHandlerModelRouterDirectExecutorRunsAfterAuthInterceptor'
       - name: Build the reset-weighted scheduler plugin (c-shared)
         run: |
           cd examples/plugin/reset-weighted-scheduler/go && go vet . && go build -buildmode=c-shared -o "$RUNNER_TEMP/reset-weighted-scheduler.so" .

@@ -94,6 +94,12 @@ func runCodexDuplexPayloadTurns(t *testing.T, rules config.PayloadConfig, turns 
 	ctx = core.WithWebsocketInput(core.WithDownstreamWebsocket(ctx), input)
 	var finalized atomic.Int32
 	opts := core.Options{SourceFormat: sdktranslator.FormatOpenAIResponse, ResponseFormat: sdktranslator.FormatOpenAIResponse, Metadata: map[string]any{core.ExecutionSessionMetadataKey: t.Name(), core.FinalizedResponseFormatCallbackMetadataKey: func(string) { finalized.Add(1) }}}
+	opts.RequestAfterAuthInterceptor = func(_ context.Context, req core.RequestAfterAuthInterceptRequest) core.RequestAfterAuthInterceptResponse {
+		if got := req.Metadata[core.SessionAffinityProviderMetadataKey]; got != "codex" {
+			t.Errorf("follow-up turn: interceptor was told provider %v, want codex", got)
+		}
+		return core.RequestAfterAuthInterceptResponse{}
+	}
 	if len(clientHeaders) > 0 {
 		opts.Headers = clientHeaders[0].Clone()
 	}

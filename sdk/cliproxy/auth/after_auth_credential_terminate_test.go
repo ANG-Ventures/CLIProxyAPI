@@ -182,6 +182,9 @@ func TestAfterAuthCredentialTerminateFailover(t *testing.T) {
 					RequestAfterAuthInterceptor: func(_ context.Context, req cliproxyexecutor.RequestAfterAuthInterceptRequest) cliproxyexecutor.RequestAfterAuthInterceptResponse {
 						authID, _ := req.Metadata[cliproxyexecutor.SelectedAuthMetadataKey].(string)
 						seenAuths = append(seenAuths, authID)
+						if got := req.Metadata[cliproxyexecutor.SessionAffinityProviderMetadataKey]; got != provider {
+							t.Errorf("interceptor was told provider %v, want %q", got, provider)
+						}
 						if authID == "cred-a" {
 							return cliproxyexecutor.RequestAfterAuthInterceptResponse{
 								Terminate:       true,

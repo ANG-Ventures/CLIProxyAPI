@@ -2,6 +2,8 @@ package brandalias
 
 import (
 	"bytes"
+	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +25,14 @@ const (
 	ReasonWalkError         = "walk_error"
 	ReasonDecodeError       = "decode_error"
 	ReasonNoState           = "no_request_state"
+	ReasonToFormatUnset     = "to_format_unset"
+	ReasonUnknownLane       = "unknown_lane"
+	// ReasonOpenAITargetSkipped: our own relay, which aliases the request itself.
+	ReasonOpenAITargetSkipped = "openai_target_skipped"
+	// ReasonProviderUnlisted: the host named a provider the policy has no verdict for.
+	ReasonProviderUnlisted = "provider_unlisted"
+	// ReasonProviderUnknown: an openai-format target and the host named no provider.
+	ReasonProviderUnknown = "provider_unknown"
 )
 
 const (
@@ -37,9 +47,13 @@ type Decision struct {
 	Mode         string
 	Reason       string
 	SourceFormat string
-	BrandIn      int
-	BrandOut     int
-	Symbols      int
+	Provider     string
+	// FormatFallbacks is 0 when the provider decided the lane; otherwise how many
+	// requests with this provider and format the wire format has decided so far.
+	FormatFallbacks int64
+	BrandIn         int
+	BrandOut        int
+	Symbols         int
 }
 
 type requestState struct {
@@ -59,11 +73,14 @@ type Engine struct {
 	cfg    Config
 	states map[string]*requestState
 	log    *wirelog
+
+	fallbackMu sync.Mutex
+	fallbacks  map[string]int64 // "<provider>/<format>" -> requests the wire format decided
 }
 
 // NewEngine builds an engine for cfg (already defaulted by ParseConfig).
 func NewEngine(cfg Config) *Engine {
-	return &Engine{cfg: cfg, states: map[string]*requestState{}, log: newWirelog(cfg.WirelogSpool)}
+	return &Engine{cfg: cfg, states: map[string]*requestState{}, fallbacks: map[string]int64{}, log: newWirelog(cfg.WirelogSpool)}
 }
 
 // Reconfigure swaps the config; in-flight request states keep their codec.
@@ -98,10 +115,14 @@ func (e *Engine) InterceptRequest(req pluginapi.RequestInterceptRequest) (plugin
 		d.Reason = ReasonDisabled
 		return pluginapi.RequestInterceptResponse{}, d
 	}
-	lane, reason := ResolveLane(req.ToFormat, req.Metadata)
-	d.Lane = lane
+	route := ResolveLane(req.ToFormat, req.Metadata)
+	lane := route.Lane
+	d.Lane, d.Provider = lane, route.Provider
+	if route.FromFormat {
+		d.FormatFallbacks = e.countFallback(route, req.ToFormat)
+	}
 	if lane == "" {
-		d.Reason = reason
+		d.Reason = route.Reason
 		return pluginapi.RequestInterceptResponse{}, d
 	}
 	if IsException(lane) {
@@ -149,6 +170,21 @@ func (e *Engine) InterceptRequest(req pluginapi.RequestInterceptRequest) (plugin
 		return pluginapi.RequestInterceptResponse{}, d
 	}
 	return pluginapi.RequestInterceptResponse{Body: wire}, d
+}
+
+// countFallback counts a request whose lane the wire format decided, and prints
+// one line to the host's stderr the first time a destination without a policy
+// verdict is seen. Every request still has its wirelog row.
+func (e *Engine) countFallback(route Route, toFormat string) int64 {
+	key := route.Provider + "/" + strings.ToLower(strings.TrimSpace(toFormat))
+	e.fallbackMu.Lock()
+	e.fallbacks[key]++
+	n := e.fallbacks[key]
+	e.fallbackMu.Unlock()
+	if n == 1 && route.Reported() {
+		fmt.Fprintf(os.Stderr, "%s: %s provider=%q format=%q: passed through unaliased; the policy filters a new vendor until it is excepted\n", PluginName, route.Reason, route.Provider, toFormat)
+	}
+	return n
 }
 
 // InterceptResponse restores a non-streaming response of a request this

@@ -12,36 +12,27 @@
 // writes one wirelog row naming the reason. A vendor call is never refused.
 package brandalias
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // PluginName is the plugin id (config key under plugins.configs and the
 // dpx-alias-v<ver>.<ext> file stem). It is one of the names the hermes-home
 // lint cpa_brand_scrub_policy recognises as the fleet's own aliaser.
 const PluginName = "dpx-alias"
 
-// Policy as ruled by Ace 2026-10-03 20:40 PT (card t_8909e01d,
-// hermes-home config/cpa-brand-scrub-policy.json). Lanes are the raw executor
-// lanes a request resolves to (see ResolveLane); canonicalLane maps the policy
-// aliases onto them for the exception / required checks.
-var (
-	// requiredOn lanes MUST be aliased; the lint reports them when the plugin
-	// does not list them. The plugin itself only acts on configured Lanes.
-	requiredOn = []string{"claude", "antigravity", "gemini"}
-	// exceptions are OFF by ruling: the plugin refuses to alias them even when
-	// a config lists them (policy_exception), so flipping the policy is a
-	// change to this table, not to the walkers.
-	exceptions = map[string]bool{"codex": true, "openai": true, "xai": true, "kimi": true}
-	// laneAliases: policy spelling -> raw lane.
-	laneAliases = map[string]string{
-		"anthropic": "claude",
-		"google":    "gemini",
-		"chatgpt":   "codex",
-		"grok":      "xai",
-		"moonshot":  "kimi",
-		"vertex":    "gemini",
-		"aistudio":  "gemini",
-	}
-)
+// The policy table (requiredOn, exceptions, laneAliases) is generated into
+// policy_table.go from testdata/cpa-brand-scrub-policy.json, a copy of the
+// verdict fields of hermes-home config/cpa-brand-scrub-policy.json. To change a
+// verdict: change it there, copy the fields here, run go generate.
+//
+//go:generate env UPDATE_POLICY_TABLE=1 go test -count=1 -run ^TestPolicyTableMatchesPolicyFile$ .
+
+// relayProviders are the openai-compatibility entries that point at our own
+// relay, which aliases the request itself (one aliaser per lane). Any other
+// openai-compatibility entry is a vendor the policy has not ruled on.
+var relayProviders = map[string]bool{"openai-compatible-claude": true}
 
 // Modes.
 const (
@@ -80,6 +71,11 @@ func RequiredLanes() []string { return append([]string(nil), requiredOn...) }
 
 // IsException reports whether the policy forbids aliasing lane.
 func IsException(lane string) bool { return exceptions[canonicalLane(lane)] }
+
+// isPolicyLane reports whether the policy has a verdict for the canonical lane.
+func isPolicyLane(lane string) bool {
+	return exceptions[lane] || slices.Contains(requiredOn, lane)
+}
 
 func canonicalLane(lane string) string {
 	lane = strings.ToLower(strings.TrimSpace(lane))
