@@ -70,6 +70,8 @@ type UsageReporter struct {
 	ttftStart            time.Time
 	ttftSet              bool
 	once                 sync.Once
+	attempt              *internallogging.Attempt
+	sent                 atomic.Bool
 
 	responseModelMu sync.RWMutex
 	// responseModel holds the latest model name reported by the upstream response.
@@ -167,6 +169,9 @@ func NewUsageReporter(ctx context.Context, provider, model string, auth *cliprox
 		reporter.accessTokenHash = authAccessTokenSHA256(auth)
 		reporter.requestScopedRules = cliproxyauth.ResolveRequestScopedErrorRules(auth, requestScopedCfg)
 	}
+	reporter.attempt = internallogging.BeginAttempt(ctx, func() (internallogging.AttemptResult, bool) {
+		return internallogging.AttemptResult{Stream: reporter.stream, AskedModel: reporter.alias, ServedModel: reporter.ResponseModel()}, reporter.sent.Load()
+	})
 	return reporter
 }
 
@@ -553,6 +558,7 @@ func (r *UsageReporter) StartResponseTTFT() {
 	if r == nil {
 		return
 	}
+	r.sent.Store(true)
 	r.ttftMu.Lock()
 	if !r.ttftSet && r.ttftStart.IsZero() {
 		r.ttftStart = time.Now()
@@ -753,6 +759,30 @@ func (r *UsageReporter) EnsurePublished(ctx context.Context) {
 func (r *UsageReporter) publishAttemptRecord(ctx context.Context, record usage.Record) {
 	r.publishRecord(ctx, record)
 	r.warnModelSubstitution(ctx)
+	r.attempt.End(attemptResult(record))
+}
+
+// attemptResult is the attempt-log view of a usage record. Only a reply that ended well has counts: what a failed or
+// cut one reported may be partial. All-zero usage is what a record without usage looks like, so it is null too.
+func attemptResult(record usage.Record) internallogging.AttemptResult {
+	result := internallogging.AttemptResult{
+		Status: http.StatusOK, Stream: record.Stream, AskedModel: record.Alias, ServedModel: record.ResponseModel,
+	}
+	if record.Failed {
+		if result.Status = record.Fail.StatusCode; result.Status <= 0 {
+			result.Status = http.StatusInternalServerError
+		}
+		return result
+	}
+	if !hasNonZeroTokenUsage(record.Detail) {
+		return result
+	}
+	total := record.Detail.TotalTokens
+	result.Usage = &internallogging.AttemptUsage{Total: &total}
+	if b := record.Detail.TokenBreakdown; b.Quality == usage.TokenAccountingQualityComplete {
+		result.Usage.Input, result.Usage.Cached, result.Usage.Output = &b.Input.TotalTokens, &b.Input.CacheReadTokens, &b.Output.TotalTokens
+	}
+	return result
 }
 
 func (r *UsageReporter) publishRecord(ctx context.Context, record usage.Record) {

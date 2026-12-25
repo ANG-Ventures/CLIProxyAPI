@@ -628,6 +628,7 @@ func run() (exitStatus int) {
 			log.Info("Cloud deploy mode: Standing by for valid configuration")
 		}
 	}
+	logging.SetAttemptLogEnabled(cfg.AttemptLog)
 	redisqueue.SetUsageStatisticsEnabled(cfg.UsageStatisticsEnabled)
 	redisqueue.SetRetentionSeconds(cfg.RedisUsageQueueRetentionSeconds)
 	coreauth.SetQuotaCooldownDisabled(cfg.DisableCooling)
