@@ -1,9 +1,14 @@
 package contentalias
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,11 +37,24 @@ func prepareTurn(t *testing.T, s *Session, messages ...wireMessage) (*node, *Req
 	return n, m
 }
 
+// freshReplays forgets every block, in memory and in the logs.
 func freshReplays(t *testing.T, budget int) {
 	t.Helper()
-	old := replays
-	replays = newProseReplay(budget)
-	t.Cleanup(func() { replays = old })
+	replaysMu.Lock()
+	defer replaysMu.Unlock()
+	for _, r := range replays {
+		if err := os.Remove(r.path); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		*r = *newProseReplay(r.path, budget)
+	}
+}
+
+// restartReplays is a process restart: only what the stores hold is left.
+func restartReplays() {
+	replaysMu.Lock()
+	defer replaysMu.Unlock()
+	clear(replays)
 }
 
 func declaredAliases(n *node) (names, keys []string) {
@@ -268,7 +286,8 @@ func TestUnrememberedAssistantTextAliasesDeclaredTools(t *testing.T) {
 }
 
 func TestReplayMemoryIsBounded(t *testing.T) {
-	r := newProseReplay(6)
+	path := filepath.Join(t.TempDir(), "replay.log")
+	r := newProseReplay(path, 6)
 	key := func(s string) [32]byte { return sha256.Sum256([]byte(s)) }
 	span := []proseSpan{{0, 1, "a"}}
 	r.put(key("1"), span)
@@ -285,5 +304,138 @@ func TestReplayMemoryIsBounded(t *testing.T) {
 	r.put(key("big"), make([]proseSpan, 7))
 	if r.used != 0 || len(r.entries) != 0 {
 		t.Fatalf("over budget: used %d, entries %d", r.used, len(r.entries))
+	}
+	// The log is bounded too, and reads back as what the memory still holds.
+	for i := range 100 {
+		r.put(key(fmt.Sprint(i)), span)
+		if r.logged > 2*r.budget {
+			t.Fatalf("log holds %d units, budget %d", r.logged, r.budget)
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) > 2*6*100 {
+		t.Fatalf("log is %d bytes: %v", len(raw), err)
+	}
+	again := newProseReplay(path, 6)
+	if again.used != r.used || len(again.entries) != 3 {
+		t.Fatalf("read back %d units, %d entries; held %d", again.used, len(again.entries), r.used)
+	}
+	for k := range r.entries {
+		if got, ok := again.get(k); !ok || !slices.Equal(got, span) {
+			t.Fatalf("read back %v %v", got, ok)
+		}
+	}
+}
+
+const restartStore = "CONTENTALIAS_TEST_RESTART_STORE"
+
+// TestReplayAfterRestartMatchesNoRestart prepares one history, remembered,
+// ambiguous and unknown blocks alike, in this process and in a new one: the wire
+// bytes are the same, and a remembered block is what upstream wrote.
+func TestReplayAfterRestartMatchesNoRestart(t *testing.T) {
+	user := wireMessage{"user", "call it"}
+	text := func(s string) wireMessage {
+		return wireMessage{"assistant", []any{map[string]string{"type": "text", "text": s}}}
+	}
+	var history []wireMessage
+	for i := range 5 {
+		history = append(append(history, user), toolTurn(sameText, fmt.Sprintf("toolu_%d", i))...)
+	}
+	unknown := append(slices.Clone(history), text("never sent: mcp__bpx__send with text"))
+	second := func(s *Session) []byte {
+		var out []byte
+		for _, messages := range [][]wireMessage{unknown, {user, text(sameText)}} {
+			raw, _ := json.Marshal(map[string]any{"model": "m", "tools": json.RawMessage(replayTools), "messages": messages})
+			wire, _, err := Prepare(raw, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(append(out, wire...), '\n')
+		}
+		return out
+	}
+	if dir := os.Getenv(restartStore); dir != "" { // the new process
+		var b Binding
+		if err := json.Unmarshal([]byte(os.Getenv(restartStore+"_BINDING")), &b); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Open(dir, b, DefaultManifest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "wire"), second(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	for name, sse := range map[string]bool{"sse": true, "json": false} {
+		t.Run(name, func(t *testing.T) {
+			s := testSession(t)
+			first, m := prepareTurn(t, s, user)
+			blocks := sameTextBlocks(declaredAliases(first))
+			for i, upstream := range blocks {
+				restoreText(t, m, upstream, fmt.Sprintf("toolu_%d", i), sse)
+			}
+			restoreText(t, m, blocks[0], "", sse) // two answers to one request:
+			restoreText(t, m, blocks[3], "", sse) // ambiguous
+			want := second(s)
+			n, _ := parse(want[:bytes.IndexByte(want, '\n')])
+			for i, upstream := range blocks {
+				if got := assistantText(n, 1+3*i); got != upstream {
+					t.Fatalf("block %d = %q, upstream wrote %q", i, got, upstream)
+				}
+			}
+
+			binding, _ := json.Marshal(s.binding)
+			cmd := exec.Command(os.Args[0], "-test.run=^TestReplayAfterRestartMatchesNoRestart$")
+			cmd.Env = append(os.Environ(), restartStore+"="+s.dir, restartStore+"_BINDING="+string(binding))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			got, err := os.ReadFile(filepath.Join(s.dir, "wire"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("after restart:\n%s\nwithout restart:\n%s", got, want)
+			}
+		})
+	}
+}
+
+// A damaged log loses the damaged blocks only, and those fall back to rule 2.
+func TestDamagedReplayLogFallsBack(t *testing.T) {
+	s := testSession(t)
+	user := wireMessage{"user", "call it"}
+	first, m := prepareTurn(t, s, user)
+	names, keys := declaredAliases(first)
+	upstream := names[0] + " with " + keys[0]
+	restored := restoreText(t, m, upstream, "toolu_1", false)
+	path := filepath.Join(s.dir, "replay.log")
+	log, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0600 || bytes.Contains(log, []byte("echo_probe")) {
+		t.Fatalf("log mode %v: %s", info.Mode(), log)
+	}
+	fallback := names[0] + " with text"
+	for name, tc := range map[string]struct{ log, want string }{
+		"intact":        {string(log), upstream},
+		"cut line":      {"\n{\"Key\":\"AAAA" + string(log), upstream},
+		"cut off":       {string(log[:len(log)-9]), fallback},
+		"short key":     {`{"Key":"AAAA","Spans":[]}`, fallback},
+		"span past end": {strings.Replace(string(log), "[[0,", "[[900,", 1), fallback},
+		"span order":    {strings.Replace(string(log), "[[0,", "[[21,", 1), fallback},
+		"end past text": {strings.Replace(string(log), "[[0,", "[[0,9", 1), fallback},
+	} {
+		if err := os.WriteFile(path, []byte(tc.log), 0600); err != nil {
+			t.Fatal(err)
+		}
+		restartReplays()
+		n, _ := prepareTurn(t, s, append([]wireMessage{user}, toolTurn(restored, "toolu_1")...)...)
+		if got := assistantText(n, 1); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
 	}
 }
