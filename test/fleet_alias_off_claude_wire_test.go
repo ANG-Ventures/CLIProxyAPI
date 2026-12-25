@@ -85,6 +85,7 @@ func fleetDPXShapeConfig(t *testing.T, policy string) *config.Config {
 	cfg := &config.Config{MaxRetryCredentials: 1, DPXContentAlias: config.DPXContentAlias{Enabled: true, StoreDirectory: dir, Principal: binding.Principal, SessionID: binding.Session, Version: "v1", AuthFileCount: 1}}
 	cfg.Routing.PromptCachePolicy = policy
 	cfg.ClaudeHeaderDefaults.UserAgent = dpxFixtureHeaderDefaultUA
+	_ = cfg.CheckUnit() // records the refusal the executor reads, as the loader does
 	return cfg
 }
 

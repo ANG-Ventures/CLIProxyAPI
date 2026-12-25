@@ -173,6 +173,17 @@ func CheckConfig(configPath string) CheckConfigReport {
 		cfg.AuthDir = resolvedAuthDir
 	}
 
+	if cfg.DPXContentAlias.Enabled {
+		cfg.DPXContentAlias.SnapshotAuthFiles(cfg.AuthDir)
+	}
+	if errUnit := cfg.CheckUnit(); errUnit != nil {
+		report.Errors = append(report.Errors, CheckConfigDiagnostic{
+			Stage:   "startup",
+			Code:    "unsafe_unit_config",
+			Message: errUnit.Error(),
+		})
+	}
+
 	if errConc := config.ValidateCredentialConcurrency(cfg.CredentialConcurrency); errConc != nil {
 		report.Errors = append(report.Errors, CheckConfigDiagnostic{
 			Stage:   "parse",

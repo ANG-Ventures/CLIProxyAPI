@@ -15,7 +15,7 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-var loadConfigFileFunc = config.LoadConfig
+var loadConfigFileFunc = config.LoadConfigForReload
 
 func (w *Watcher) stopConfigReloadTimer() {
 	w.configReloadMu.Lock()

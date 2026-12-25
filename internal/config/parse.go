@@ -20,6 +20,9 @@ func ParseConfigBytes(data []byte) (*Config, error) {
 		return nil, errHash
 	}
 	parsed.cfg.sanitizeStartupConfig()
+	// Only recorded here: Home applies parsed payloads to a running process, where an
+	// error would keep the previous config serving. Startup refuses in Builder.Build.
+	_ = parsed.cfg.CheckUnit()
 	return parsed.cfg, nil
 }
 
@@ -94,6 +97,9 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 	}
 
 	if errValidate := validateTrustedProxies(cfg.TrustedProxies); errValidate != nil {
+		return nil, errValidate
+	}
+	if errValidate := cfg.validateRole(); errValidate != nil {
 		return nil, errValidate
 	}
 

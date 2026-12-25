@@ -67,16 +67,6 @@ var nativeClaudeEntrypoints = map[string]bool{
 	"claude-vscode": true,
 }
 
-// DPXSectionDeclared reports whether cfg declares a d-family unit: the alias is
-// enabled, or a lane / lane set / wirelog spool is set (a re-sign-only unit).
-func DPXSectionDeclared(cfg *config.Config) bool {
-	if cfg == nil {
-		return false
-	}
-	c := cfg.DPXContentAlias
-	return c.Enabled || len(c.Lanes) > 0 || c.Lane != "" || c.WirelogSpool != ""
-}
-
 func isNativeClaudeEntrypoint(entrypoint string, cfg *config.Config) bool {
 	entrypoint = strings.ToLower(strings.TrimSpace(entrypoint))
 	if entrypoint == "" {

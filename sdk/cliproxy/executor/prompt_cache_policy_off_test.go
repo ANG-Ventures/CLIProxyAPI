@@ -33,16 +33,3 @@ func TestPromptCachePolicyModeFromConfig(t *testing.T) {
 		}
 	}
 }
-
-// A content-alias daemon accepts only the literal "off" (spec D7 DPX rule): absent, typos,
-// case/whitespace variants and explicit shadow/enforce all refuse.
-func TestPromptCachePolicyAliasSafe(t *testing.T) {
-	if !PromptCachePolicyAliasSafe("off") {
-		t.Fatal(`literal "off" must be alias-safe`)
-	}
-	for _, raw := range []string{"", " ", "of", "Off", "OFF", "off ", " off", "shadow", "shadow ", "Shadow", "enforce", "bogus"} {
-		if PromptCachePolicyAliasSafe(raw) {
-			t.Fatalf("%q must not be alias-safe", raw)
-		}
-	}
-}

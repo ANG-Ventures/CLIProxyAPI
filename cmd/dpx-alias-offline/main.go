@@ -65,6 +65,9 @@ func main() {
 	// harness mirrors the unit config so the wire_capture gate exercises the real predicate.
 	cfg := &config.Config{MaxRetryCredentials: 1, Routing: config.RoutingConfig{PromptCachePolicy: "off"}, DPXContentAlias: config.DPXContentAlias{Enabled: true, StoreDirectory: c.StoreDirectory, Principal: binding.Principal, SessionID: binding.Session, Version: binding.Version}}
 	cfg.ClaudeHeaderDefaults.UserAgent = c.ClaudeUserAgent
+	if err := cfg.CheckUnit(); err != nil {
+		panic(err)
+	}
 	e := executor.NewClaudeExecutor(cfg)
 	upstreamKey := "offline-synthetic"
 	if c.UpstreamKey != "" {
