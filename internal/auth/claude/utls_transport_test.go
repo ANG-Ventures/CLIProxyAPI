@@ -55,18 +55,17 @@ func TestUtlsRoundTripperBoundsTLSHandshake(t *testing.T) {
 
 // TestClaudeOAuthTLSClientHelloSpecMatchesNative351Capture pins the OAuth
 // control-plane ClientHello of the native Claude Code 2.1.351 build (Bun 1.5.0)
-// sent to api.anthropic.com, without its leading ML-DSA-65/87/44 signature
-// algorithms (0x0905/0x0906/0x0904): the fleet seam leaves them out, see
-// TestFleetClaudeOAuthHelloOmitsMLDSA.
+// sent to api.anthropic.com, including the leading ML-DSA-65/87/44 signature
+// algorithms (0x0905/0x0906/0x0904).
 func TestClaudeOAuthTLSClientHelloSpecMatchesNative351Capture(t *testing.T) {
 	t.Parallel()
 
 	const wantJA3 = "771,4865-4866-4867-49199-49195-49200-49196-49191-52393-52392-49161-49171-49162-49172-156-157-47-53,0-23-65281-10-11-35-13-51-45-43,4588-29-23-24,0"
 	const wantJA3MD5 = "5355e3851d76d069ab8a98fdb51cf1b4"
-	const wantJA4 = "t13d181000_5d04281c6031_25d8bb11352d"
+	const wantJA4 = "t13d181000_5d04281c6031_be631e386201"
 	wantCipherSuites := []uint16{4865, 4866, 4867, 49199, 49195, 49200, 49196, 49191, 52393, 52392, 49161, 49171, 49162, 49172, 156, 157, 47, 53}
 	wantExtensions := []uint16{0, 23, 65281, 10, 11, 35, 13, 51, 45, 43}
-	wantSignatureAlgorithms := []tls.SignatureScheme{1027, 2052, 1025, 1283, 2053, 1281, 2054, 1537, 2055, 1539, 513}
+	wantSignatureAlgorithms := []tls.SignatureScheme{2309, 2310, 2308, 1027, 2052, 1025, 1283, 2053, 1281, 2054, 1537, 2055, 1539, 513}
 	wantKeyShareGroups := []tls.CurveID{tls.X25519MLKEM768, tls.X25519}
 
 	spec := claudeOAuthTLSClientHelloSpec()
@@ -97,8 +96,8 @@ func TestClaudeOAuthTLSClientHelloSpecMatchesNative351Capture(t *testing.T) {
 	}
 
 	record := captureClaudeOAuthClientHello(t)
-	if got := len(record) - 9; got != 1473 {
-		t.Fatalf("ClientHello length = %d, want 1473", got)
+	if got := len(record) - 9; got != 1479 {
+		t.Fatalf("ClientHello length = %d, want 1479", got)
 	}
 	wire, errFingerprint := (&tls.Fingerprinter{}).FingerprintClientHello(record)
 	if errFingerprint != nil {

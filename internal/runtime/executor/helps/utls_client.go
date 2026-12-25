@@ -208,10 +208,9 @@ const (
 // claudeCodeTLSClientHelloSpec reproduces the deterministic ClientHello emitted
 // by the native Claude Code 2.1.351 build (Bun 1.5.0, BoringSSL).
 // It offers the hybrid post-quantum group X25519MLKEM768 first, sends key
-// shares for both X25519MLKEM768 and X25519. Upstream also prepends
-// ML-DSA-65/87/44 to signature_algorithms; the fleet seam below leaves them out.
-// Keep this spec in sync with a fresh native capture whenever the advertised
-// Claude Code version changes.
+// shares for both X25519MLKEM768 and X25519, and prepends ML-DSA-65/87/44 to
+// signature_algorithms. Keep this spec in sync with a fresh native capture
+// whenever the advertised Claude Code version changes.
 func claudeCodeTLSClientHelloSpec() *tls.ClientHelloSpec {
 	return &tls.ClientHelloSpec{
 		CipherSuites: []uint16{
@@ -244,6 +243,9 @@ func claudeCodeTLSClientHelloSpec() *tls.ClientHelloSpec {
 			&tls.ALPNExtension{AlpnProtocols: []string{"http/1.1"}},
 			&tls.StatusRequestExtension{},
 			&tls.SignatureAlgorithmsExtension{SupportedSignatureAlgorithms: []tls.SignatureScheme{
+				tlsSignatureSchemeMLDSA65,
+				tlsSignatureSchemeMLDSA87,
+				tlsSignatureSchemeMLDSA44,
 				tls.ECDSAWithP256AndSHA256,
 				tls.PSSWithSHA256,
 				tls.PKCS1WithSHA256,
@@ -252,12 +254,8 @@ func claudeCodeTLSClientHelloSpec() *tls.ClientHelloSpec {
 				tls.PKCS1WithSHA384,
 				tls.PSSWithSHA512,
 				tls.PKCS1WithSHA512,
-				// fleet seam (t_12db1506, owner ruling Discord 1580521429315751967):
-				// upstream's 2.1.351 capture also offers ML-DSA-65/87/44 first
-				// (0x0905/0x0906/0x0904), and Ed25519 (0x0807) and ECDSA P-521
-				// (0x0603) here. The fleet's pinned CLI 2.1.290 offers none of
-				// them, so they are left out and this list equals its capture.
-				// Pinned by TestFleetClaudeCodeHelloOmitsEd25519AndP521.
+				tls.Ed25519,
+				tls.ECDSAWithP521AndSHA512,
 				tls.PKCS1WithSHA1,
 			}},
 			&tls.SCTExtension{},
