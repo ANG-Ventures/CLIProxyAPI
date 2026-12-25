@@ -67,16 +67,6 @@ var nativeClaudeEntrypoints = map[string]bool{
 	"claude-vscode": true,
 }
 
-// dpxNativeClaudeEntrypoints are the entrypoints a declared d-family unit (the
-// dpx-content-alias section present: alias on, a lane set, or a wirelog spool)
-// admits as native on top of upstream's set: the Agent SDK (sdk-ts, lane dslx;
-// claude-dpx #8, patch 0002-sdk-ts-native). Gated on the section so that with
-// it absent (the shared proxy) the detector is upstream's byte-for-byte on the
-// wire (spec one-cliproxyapi-lineage I2; TestFleetAliasOffClaudeWire).
-var dpxNativeClaudeEntrypoints = map[string]bool{
-	"sdk-ts": true,
-}
-
 // DPXSectionDeclared reports whether cfg declares a d-family unit: the alias is
 // enabled, or a lane / lane set / wirelog spool is set (a re-sign-only unit).
 func DPXSectionDeclared(cfg *config.Config) bool {
@@ -104,12 +94,6 @@ func isNativeClaudeEntrypoint(entrypoint string, cfg *config.Config) bool {
 		}
 	}
 	return false
-}
-
-// nativeClaudeEntrypoint is upstream's isNativeClaudeEntrypoint plus the
-// d-family set, admitted only when the dpx-content-alias section is declared.
-func nativeClaudeEntrypoint(entrypoint string, cfg *config.Config) bool {
-	return isNativeClaudeEntrypoint(entrypoint, cfg) || (DPXSectionDeclared(cfg) && dpxNativeClaudeEntrypoints[entrypoint])
 }
 
 func claudeSubclientForEntrypoint(entrypoint string, cfg *config.Config) string {
@@ -210,7 +194,7 @@ func DetectClaudeCodeRequest(headers http.Header, payload []byte, countTokens bo
 
 	metadataUserID := ojson.GetBytesNoCopy(payload, "metadata.user_id")
 	detection.MetadataUserID = metadataUserID.Exists() && metadataUserID.Type == ojson.String && isValidUserID(metadataUserID.String())
-	detection.NativeClient = nativeClaudeEntrypoint(entrypoint, cfg)
+	detection.NativeClient = isNativeClaudeEntrypoint(entrypoint, cfg)
 	standardSignals := detection.XAppCLI && detection.UserAgent && detection.BetasPresent && (countTokens || detection.MetadataUserID)
 	detection.HelperProfile = detection.NativeClient && matchesMeasuredClaudeCodeHelperProfile(headers, payload, countTokens, detection, cfg)
 	detection.StrongSignals = standardSignals || detection.HelperProfile
