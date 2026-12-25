@@ -1,7 +1,10 @@
 name: agents-md-guard
 
+# pull_request, not upstream's pull_request_target: this repo is public, and GitHub refuses that event on public repos
+# by default (every run since 2026-12-09 was a startup_failure). A PR from a fork gets a read-only token, so there the
+# job goes red without commenting or closing.
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - synchronize
