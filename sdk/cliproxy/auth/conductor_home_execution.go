@@ -287,7 +287,7 @@ func (m *Manager) executeHomeOnce(ctx context.Context, providers []string, req c
 		execCtx = coreusage.WithHomeSelection(execCtx, coreusage.HomeSelection{
 			Reused: selection.Retained(), Model: routeModel, CredentialPolicy: credentialPolicyFromContext(ctx),
 		})
-		execCtx = withUpstreamAttemptProvider(m.newUpstreamAttemptContext(execCtx), selection.Provider)
+		execCtx = withUpstreamAttemptProvider(m.newPrepareAttemptContext(execCtx), selection.Provider)
 		execCtx = m.WithAuthTransport(execCtx, auth)
 		// Home owns credential availability; execute its dispatch without local state filtering.
 		models, pooled, aliasResult, routing := m.executionModelCandidatesWithAlias(auth, routeModel)

@@ -87,6 +87,7 @@ func (e *CopilotExecutor) openCopilotResponse(ctx context.Context, auth *cliprox
 		}
 		return prepared, resp, reporter, err
 	}
+	draftAttempt := x.AttemptIDFromContext(ctx)
 	plan := prepared.auto
 	reporter.MarkUpstreamComplete()
 	publishDraft := func(additional bool, phaseErr error) {
@@ -173,6 +174,7 @@ func (e *CopilotExecutor) openCopilotResponse(ctx context.Context, auth *cliprox
 		return prepared, nil, nil, errHandoff
 	}
 	if handoff == "" {
+		x.SelectAttempt(ctx, draftAttempt)
 		return prepared, resp, reporter, nil
 	}
 	handoff = "<current_datetime>" + e.now().Format("2006-01-02T15:04:05.000-07:00") + "</current_datetime>\n\n" + handoff
@@ -180,6 +182,7 @@ func (e *CopilotExecutor) openCopilotResponse(ctx context.Context, auth *cliprox
 	next, errPrep := e.prepareRoute(ctx, auth, req, opts, stream, false, copilotAttemptRoute{auto: final, route: final.Route(), credential: copilotAutoCredential(auth)})
 	if errPrep != nil {
 		if pattern == "critique" && ctx.Err() == nil {
+			x.SelectAttempt(ctx, draftAttempt)
 			return prepared, resp, reporter, nil
 		}
 		repairErr := failedCopilotRepair(ctx, errPrep)
@@ -198,6 +201,7 @@ func (e *CopilotExecutor) openCopilotResponse(ctx context.Context, auth *cliprox
 			finalReporter.MarkAdditionalHomeUsage()
 			publishCopilotPhase(ctx, next.route.Format, stream, finalOutput, finalReporter, nil)
 			log.WithField("reason", "repeated_draft_action").Debug("Copilot Fusion kept the draft")
+			x.SelectAttempt(ctx, draftAttempt)
 			return prepared, resp, reporter, nil
 		}
 		errFinal = errCopilotRepeatedTool
@@ -205,6 +209,7 @@ func (e *CopilotExecutor) openCopilotResponse(ctx context.Context, auth *cliprox
 		finalReporter.MarkAdditionalHomeUsage()
 		publishCopilotPhase(ctx, next.route.Format, stream, finalOutput, finalReporter, errFinal)
 		log.WithField("reason", "revision_failed").Debug("Copilot Fusion kept the draft")
+		x.SelectAttempt(ctx, draftAttempt)
 		return prepared, resp, reporter, nil
 	}
 	// The delivered or terminal phase is primary. Earlier inference is still billable.

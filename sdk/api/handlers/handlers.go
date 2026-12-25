@@ -467,6 +467,20 @@ func requestExecutionMetadata(ctx context.Context) map[string]any {
 	return meta
 }
 
+// withAttemptReceipt offers the response's wire-identity receipt to the conductor call the returned
+// context is passed to. A plugin's nested model call gets none: it must never write to the outer
+// request's answer.
+func withAttemptReceipt(ctx context.Context, internal bool) context.Context {
+	if ctx == nil || internal {
+		return ctx
+	}
+	ginCtx, ok := ctx.Value("gin").(*gin.Context)
+	if !ok || ginCtx == nil || ginCtx.Request == nil || websocket.IsWebSocketUpgrade(ginCtx.Request) {
+		return ctx
+	}
+	return coreexecutor.OfferAttemptReceipt(ctx, logging.GinCPAAttemptReceipt(ginCtx))
+}
+
 func requestClientIP(request *http.Request) string {
 	if request == nil {
 		return ""

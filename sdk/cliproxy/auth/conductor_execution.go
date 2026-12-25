@@ -37,7 +37,33 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
+// withRequestAttemptReceipt binds ctx to this request's receipt. A nested request runs inside an
+// outer attempt's context; it must neither report on that attempt nor move its ID.
+func withRequestAttemptReceipt(ctx context.Context) context.Context {
+	ctx = cliproxyexecutor.AcceptAttemptReceipt(ctx)
+	if cliproxyexecutor.AttemptIDFromContext(ctx) != "" {
+		ctx = cliproxyexecutor.WithAttemptID(ctx, "")
+	}
+	return ctx
+}
+
 func (m *Manager) newUpstreamAttemptContext(ctx context.Context) context.Context {
+	ctx = logging.WithFreshResponseHeadersHolder(ctx)
+	if RequestScopedErrorConfigFromContext(ctx) == nil {
+		ctx = WithRequestScopedErrorConfig(ctx, m.runtimeConfigSnapshot())
+	}
+	ctx = cliproxyexecutor.WithAttemptID(ctx, cliproxyexecutor.NewAttemptID())
+	receipt := cliproxyexecutor.AttemptReceiptFromContext(ctx)
+	if receipt == nil {
+		return cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
+	}
+	return cliproxyexecutor.WithUpstreamAttemptTrackerHook(ctx, func() { receipt.Dispatched(cliproxyexecutor.AttemptIDFromContext(ctx)) })
+}
+
+// newPrepareAttemptContext is the per-auth credential-preparation context: the request-scoped
+// error config plus a hook-less tracker. It does not mint an attempt id: preparation (OAuth
+// refresh, project discovery) is not a model attempt and must never become x-pool-route-id.
+func (m *Manager) newPrepareAttemptContext(ctx context.Context) context.Context {
 	ctx = logging.WithFreshResponseHeadersHolder(ctx)
 	if RequestScopedErrorConfigFromContext(ctx) == nil {
 		ctx = WithRequestScopedErrorConfig(ctx, m.runtimeConfigSnapshot())
@@ -45,9 +71,23 @@ func (m *Manager) newUpstreamAttemptContext(ctx context.Context) context.Context
 	return cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
 }
 
+// newUpstreamAttemptContext is the auxiliary (credential refresh) attempt context. It does not
+// mint an attempt id: a refresh is not a model attempt and must never become x-pool-route-id.
 func newUpstreamAttemptContext(ctx context.Context) context.Context {
 	ctx = logging.WithFreshResponseHeadersHolder(ctx)
 	return cliproxyexecutor.WithUpstreamAttemptTracker(ctx)
+}
+
+// publishServedAttempt reports the attempt that is confirmed to serve the response.
+func publishServedAttempt(ctx context.Context, _ map[string]any, auth *Auth) {
+	if auth == nil {
+		return
+	}
+	receipt := cliproxyexecutor.AttemptReceiptFromContext(ctx)
+	if receipt == nil {
+		return
+	}
+	receipt.Served(strings.TrimSpace(auth.EnsureIndex()), cliproxyexecutor.ServeAttempt(ctx))
 }
 
 func claudeOAuthRequestCancellation(ctx context.Context, auth *Auth, err error) error {
@@ -486,6 +526,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 	ctx = withRequestRefusedAuths(ctx)
 	ctx = m.withRequestCredentialTrackingForProviders(ctx, normalized, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
+	ctx = withRequestAttemptReceipt(ctx)
 	opts = m.withPromptCacheKeyPolicy(normalized, req, opts)
 	if slices.Contains(normalized, "antigravity") {
 		m.EnsureLazyAntigravityCatalog(ctx, req.Model)
@@ -690,6 +731,7 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 	ctx = withRequestRefusedAuths(ctx)
 	ctx = m.withRequestCredentialTrackingForProviders(ctx, normalized, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
+	ctx = withRequestAttemptReceipt(ctx)
 	opts = m.withPromptCacheKeyPolicy(normalized, req, opts)
 	if slices.Contains(normalized, "antigravity") {
 		m.EnsureLazyAntigravityCatalog(ctx, req.Model)
@@ -788,6 +830,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 	ctx = withRequestRefusedAuths(ctx)
 	ctx = m.withRequestCredentialTrackingForProviders(ctx, normalized, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
+	ctx = withRequestAttemptReceipt(ctx)
 	if m.HomeEnabled() {
 		if unlockSession := m.lockHomeWebsocketSession(ctx, opts); unlockSession != nil {
 			defer unlockSession()
@@ -2028,7 +2071,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		execCtx = m.withAntigravityModelState(execCtx, auth)
 		execCtx = contextWithRequestedModelAlias(execCtx, pickOpts, routeModel)
 		execCtx = coreusage.WithSelectionID(execCtx, selectionIDFromOptions(pickOpts))
-		execCtx = m.newUpstreamAttemptContext(execCtx)
+		execCtx = m.newPrepareAttemptContext(execCtx)
 
 		models, pooled, aliasResult, routing := m.preparedExecutionModelsWithAliasForRequest(execCtx, auth, routeModel, pickOpts.Headers)
 		if len(models) == 0 {
@@ -2282,6 +2325,10 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 				continue
 			}
 			m.MarkResult(execCtx, result)
+			// A local answer (e.g. a compaction-plugin takeover) reached no upstream: not a served attempt.
+			if cliproxyexecutor.UpstreamAttempted(execCtx) {
+				publishServedAttempt(execCtx, execOpts.Metadata, auth)
+			}
 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)
 			rewriteForceMappedResponse(&resp, attemptAliasResult)
 			return resp, nil
@@ -2390,7 +2437,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 		execCtx = m.withAntigravityModelState(execCtx, auth)
 		execCtx = contextWithRequestedModelAlias(execCtx, pickOpts, routeModel)
 		execCtx = coreusage.WithSelectionID(execCtx, selectionIDFromOptions(pickOpts))
-		execCtx = m.newUpstreamAttemptContext(execCtx)
+		execCtx = m.newPrepareAttemptContext(execCtx)
 
 		models, pooled, aliasResult, routing := m.preparedExecutionModelsWithAliasForRequest(execCtx, auth, routeModel, pickOpts.Headers)
 		if len(models) == 0 {
@@ -2642,6 +2689,10 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 				continue
 			}
 			m.MarkResult(execCtx, result)
+			// A count answered locally (token estimator) reached no upstream: not a served attempt.
+			if cliproxyexecutor.UpstreamAttempted(execCtx) {
+				publishServedAttempt(execCtx, execOpts.Metadata, auth)
+			}
 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)
 			rewriteForceMappedResponse(&resp, attemptAliasResult)
 			return resp, nil
@@ -2917,7 +2968,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 				Reused: selection.Retained(), Model: routeModel, CredentialPolicy: credentialPolicyFromContext(ctx),
 			})
 		}
-		execCtx = m.newUpstreamAttemptContext(execCtx)
+		execCtx = m.newPrepareAttemptContext(execCtx)
 		models, pooled, aliasResult, routing := m.executionModelCandidatesWithAlias(auth, routeModel)
 		// Home owns dispatched credential availability; only local selections need state filtering.
 		if selection == nil {

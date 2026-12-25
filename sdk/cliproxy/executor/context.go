@@ -21,6 +21,16 @@ type ContinuityWaitObserver interface {
 type upstreamAttemptTracker struct {
 	attempted atomic.Bool
 	model     atomic.Pointer[string]
+	onAttempt func()
+}
+
+// WithUpstreamAttemptTrackerHook installs a fresh tracker whose hook runs each time the
+// execution reaches an upstream transport boundary (MarkUpstreamAttempt).
+func WithUpstreamAttemptTrackerHook(ctx context.Context, onAttempt func()) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, upstreamAttemptTrackerContextKey{}, &upstreamAttemptTracker{onAttempt: onAttempt})
 }
 
 type localWebsocketTurnTracker struct {
@@ -103,6 +113,21 @@ func MarkUpstreamAttempt(ctx context.Context) {
 		return
 	}
 	tracker.attempted.Store(true)
+	if tracker.onAttempt != nil {
+		tracker.onAttempt()
+	}
+}
+
+// MarkUpstreamCredentialAttempt records that credential work (token refresh, project discovery)
+// done inside a provider execution reached the network. The execution counts as attempted, but the
+// hook does not run: no model request was sent, so there is no attempt to name on the wire.
+func MarkUpstreamCredentialAttempt(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	if tracker, ok := ctx.Value(upstreamAttemptTrackerContextKey{}).(*upstreamAttemptTracker); ok && tracker != nil {
+		tracker.attempted.Store(true)
+	}
 }
 
 // UpstreamAttempted reports whether the tracked provider execution reached an upstream transport boundary.
