@@ -1968,6 +1968,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			tried[authID] = struct{}{}
 		}
 	}
+	dropped := excludeDroppedLogins(ctx, tried)
 	attempted := make(map[string]struct{})
 	lastAttemptedAuthID := ""
 	var lastErr error
@@ -2003,7 +2004,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			pickOpts = withHomeAuthCount(pickOpts, homeAuthCount)
 			pickOpts = withHomeExcludedAuthIDs(pickOpts, tried)
 		}
-		auth, executor, provider, errPick := m.pickNextMixedAvoidingDropped(ctx, providers, routeModel, pickOpts, tried)
+		auth, executor, provider, errPick := m.pickNextMixedAvoidingDropped(ctx, providers, routeModel, pickOpts, tried, attempted, &dropped)
 		if errPick == nil {
 			updateInFlightScopeProvider(ctx, provider)
 		}
@@ -2339,6 +2340,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 			tried[authID] = struct{}{}
 		}
 	}
+	dropped := excludeDroppedLogins(ctx, tried)
 	attempted := make(map[string]struct{})
 	lastAttemptedAuthID := ""
 	var lastErr error
@@ -2369,7 +2371,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 			pickOpts = withHomeAuthCount(pickOpts, homeAuthCount)
 			pickOpts = withHomeExcludedAuthIDs(pickOpts, tried)
 		}
-		auth, executor, provider, errPick := m.pickNextMixedAvoidingDropped(ctx, providers, routeModel, pickOpts, tried)
+		auth, executor, provider, errPick := m.pickNextMixedAvoidingDropped(ctx, providers, routeModel, pickOpts, tried, attempted, &dropped)
 		if errPick == nil {
 			updateInFlightScopeProvider(ctx, provider)
 		}
@@ -2706,6 +2708,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			tried[authID] = struct{}{}
 		}
 	}
+	dropped := excludeDroppedLogins(ctx, tried)
 	homeSameAuthRetries := make(map[string]int)
 	lastHomeAuthID := ""
 	homeSameAuthRetryPending := false
@@ -2765,7 +2768,7 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 				provider = selection.Provider
 			}
 		} else {
-			auth, executor, provider, errPick = m.pickNextMixedAvoidingDropped(ctx, providers, routeModel, pickOpts, tried)
+			auth, executor, provider, errPick = m.pickNextMixedAvoidingDropped(ctx, providers, routeModel, pickOpts, tried, attempted, &dropped)
 			if errPick == nil {
 				updateInFlightScopeProvider(ctx, provider)
 			}

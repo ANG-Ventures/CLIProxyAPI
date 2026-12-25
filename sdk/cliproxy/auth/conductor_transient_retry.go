@@ -45,26 +45,36 @@ func recordRequestDroppedAuths(ctx context.Context, attempted map[string]struct{
 	}
 }
 
-// pickNextMixedAvoidingDropped picks a login that has not dropped this request. The
-// dropped ones stay in tried, so the round does not come back to them; only when
-// nothing else can be picked are they released and one of them reused.
-func (m *Manager) pickNextMixedAvoidingDropped(ctx context.Context, providers []string, routeModel string, pickOpts cliproxyexecutor.Options, tried map[string]struct{}) (*Auth, ProviderExecutor, string, error) {
-	var avoided []string
-	if set := requestAttemptedAuthsFromContext(ctx); set != nil {
-		set.mu.Lock()
-		for id := range set.droppedIDs {
-			if _, already := tried[id]; !already {
-				tried[id] = struct{}{}
-				avoided = append(avoided, id)
-			}
-		}
-		set.mu.Unlock()
+// excludeDroppedLogins adds the logins that dropped this request to tried at the start
+// of a round, so the round moves to another one. It returns the ones it added.
+func excludeDroppedLogins(ctx context.Context, tried map[string]struct{}) []string {
+	set := requestAttemptedAuthsFromContext(ctx)
+	if set == nil {
+		return nil
 	}
+	set.mu.Lock()
+	defer set.mu.Unlock()
+	var dropped []string
+	for id := range set.droppedIDs {
+		if _, already := tried[id]; !already {
+			tried[id] = struct{}{}
+			dropped = append(dropped, id)
+		}
+	}
+	return dropped
+}
+
+// pickNextMixedAvoidingDropped picks a login that has not dropped this request. When
+// nothing else can be picked and the round has not called a login yet, the dropped ones
+// are released, once per round, and one of them is reused.
+func (m *Manager) pickNextMixedAvoidingDropped(ctx context.Context, providers []string, routeModel string, pickOpts cliproxyexecutor.Options, tried, attempted map[string]struct{}, dropped *[]string) (*Auth, ProviderExecutor, string, error) {
 	auth, executor, provider, errPick := m.pickNextMixedWithLazyDiscovery(ctx, providers, routeModel, pickOpts, tried)
-	if len(avoided) == 0 {
+	if len(*dropped) == 0 || len(attempted) > 0 {
 		return auth, executor, provider, errPick
 	}
+	avoided := *dropped
 	if errPick != nil {
+		*dropped = nil
 		for _, id := range avoided {
 			delete(tried, id)
 		}

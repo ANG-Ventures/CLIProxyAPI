@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
@@ -363,6 +365,75 @@ func TestTransientRetry_StreamEmptyEverywhere(t *testing.T) {
 				t.Fatalf("upstream calls = %v, want %d", calls, tc.wantCalls)
 			}
 		})
+	}
+}
+
+// When the retry round picks a login whose upstream models are all cooling, that login
+// is skipped without a call, and the login that dropped the request is reused.
+func TestTransientRetry_DroppedLoginReusedAfterModellessPick(t *testing.T) {
+	const alias = "transient-model-k"
+	for name, run := range transientRetryRunners {
+		t.Run(name, func(t *testing.T) {
+			exec := &transientRetryExecutor{identifier: openAICompatPoolProviderKey, failures: 1, failErr: transientDropError{code: http.StatusRequestTimeout}}
+			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			manager.SetRetryConfig(1, 20*time.Second, 0)
+			manager.SetConfig(&internalconfig.Config{OpenAICompatibility: []internalconfig.OpenAICompatibility{{
+				Name:   "pool",
+				Models: []internalconfig.OpenAICompatibilityModel{{Name: "up-1", Alias: alias}, {Name: "up-2", Alias: alias}},
+			}}})
+			manager.RegisterExecutor(exec)
+			dropped, modelless := "tr-k-a-"+name, "tr-k-b-"+name
+			for id, priority := range map[string]string{dropped: "2", modelless: "1"} {
+				auth := &Auth{ID: id, Provider: openAICompatPoolProviderKey, Status: StatusActive, Attributes: map[string]string{
+					"api_key": "test-key", "compat_name": "pool", "provider_key": openAICompatPoolProviderKey, "priority": priority,
+				}}
+				if id == modelless {
+					until := time.Now().Add(time.Hour)
+					auth.ModelStates = map[string]*ModelState{
+						"up-1": {Status: StatusError, Unavailable: true, NextRetryAfter: until},
+						"up-2": {Status: StatusError, Unavailable: true, NextRetryAfter: until},
+					}
+				}
+				registry.GetGlobalRegistry().RegisterClient(id, openAICompatPoolProviderKey, []*registry.ModelInfo{{ID: alias}})
+				t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
+				if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
+					t.Fatalf("register %s: %v", id, errRegister)
+				}
+			}
+			modellessAuth, _ := manager.GetByID(modelless)
+			if models, _ := manager.preparedExecutionModels(modellessAuth, alias); len(models) != 0 {
+				t.Fatalf("models on %s = %v, want none usable", modelless, models)
+			}
+
+			err := run(manager, openAICompatPoolProviderKey, alias)
+			if calls := exec.callIDs(); err != nil || len(calls) != 2 || calls[0] != dropped || calls[1] != dropped {
+				t.Fatalf("calls=%v err=%v, want [%s %s] and success", calls, err, dropped, dropped)
+			}
+		})
+	}
+}
+
+// The dropped logins are released once per round. Releasing them again would loop when
+// the reused login is skipped too.
+func TestTransientRetry_DroppedLoginReleasedOncePerRound(t *testing.T) {
+	exec := &transientRetryExecutor{identifier: "transient-retry-l"}
+	manager := newTransientRetryManager(t, 1, exec, "transient-model-l", "tr-l-1")
+	ctx := withRequestAttemptedAuths(context.Background())
+	recordRequestDroppedAuths(ctx, map[string]struct{}{"tr-l-1": {}})
+
+	tried := map[string]struct{}{}
+	dropped := excludeDroppedLogins(ctx, tried)
+	pick := func() (*Auth, error) {
+		auth, _, _, err := manager.pickNextMixedAvoidingDropped(ctx, []string{exec.identifier}, "transient-model-l", cliproxyexecutor.Options{}, tried, nil, &dropped)
+		return auth, err
+	}
+	auth, err := pick()
+	if err != nil || auth.ID != "tr-l-1" {
+		t.Fatalf("first pick = %v, %v, want the dropped login", auth, err)
+	}
+	tried[auth.ID] = struct{}{}
+	if auth, err = pick(); err == nil {
+		t.Fatalf("second pick = %s, want an error", auth.ID)
 	}
 }
 
