@@ -58,8 +58,6 @@ type state struct {
 	tools map[string]string
 	// rawNames is Session.RawToolNames for this request (not persisted).
 	rawNames bool
-	// replay is the store's replay memory (prose_replay.go; its own file).
-	replay *proseReplay
 }
 type envelope struct {
 	Payload  json.RawMessage
@@ -287,7 +285,6 @@ func (s *Session) decodeMap(raw []byte) (state, []byte, error) {
 		}
 	}
 	st.rawNames = s.RawToolNames
-	st.replay = replayFor(s.dir)
 	return st, env.Payload, nil
 }
 func (s *Session) save(st state) error {

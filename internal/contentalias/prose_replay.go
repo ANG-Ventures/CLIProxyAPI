@@ -1,17 +1,11 @@
 package contentalias
 
 import (
-	"bytes"
 	"container/list"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
-	"io"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
-	"syscall"
 	"unicode/utf8"
 )
 
@@ -25,7 +19,7 @@ import (
 //     origin. An assistant text that matches both gets exactly those symbols
 //     back, so upstream reads the bytes it wrote. A property key is often a
 //     common word ("text"), so only this rule ever re-encodes one.
-//  2. Otherwise (another store wrote the turn, the entry was evicted, the client
+//  2. Otherwise (another unit wrote the turn, the entry was evicted, the client
 //     edited or cut the text) every whole word run that is a tool name declared
 //     by this request becomes that tool's alias. Property keys stay as they are.
 //
@@ -37,10 +31,8 @@ import (
 // (proseTrail). Two blocks that still share text and origin but not symbols are
 // ambiguous: neither mapping is used, rule 2 applies.
 //
-// The memory is the store's: replay.log beside map.json holds every block, so a
-// process that opens the store later replays what an earlier one was sent. It is
-// not in map.json, which every request decodes whole and which must not change
-// for a request that adds no symbol (CONTENTALIAS.md, "Performance invariants").
+// The memory is the process's: a unit mints a new binding when it starts, so no
+// symbol outlives the process that remembers it.
 
 // proseSpan is one tool or property symbol: alias stood where text[start:end] is.
 type proseSpan struct {
@@ -58,108 +50,18 @@ type replayEntry struct {
 }
 
 type proseReplay struct {
-	path    string // the log
 	mu      sync.Mutex
-	logged  int // units in the log, forgotten blocks included
 	budget  int
 	used    int
 	entries map[[32]byte]*list.Element
 	recent  *list.List // front = most recently written or replayed
 }
 
-// newProseReplay reads the memory back from the log at path, if there is one.
-func newProseReplay(path string, budget int) *proseReplay {
-	r := &proseReplay{path: path, budget: budget, entries: map[[32]byte]*list.Element{}, recent: list.New()}
-	r.load()
-	return r
+func newProseReplay(budget int) *proseReplay {
+	return &proseReplay{budget: budget, entries: map[[32]byte]*list.Element{}, recent: list.New()}
 }
 
-// replays holds one memory per store directory for the life of the process.
-var (
-	replaysMu sync.Mutex
-	replays   = map[string]*proseReplay{}
-)
-
-func replayFor(dir string) *proseReplay {
-	replaysMu.Lock()
-	defer replaysMu.Unlock()
-	r := replays[dir]
-	if r == nil {
-		r = newProseReplay(filepath.Join(dir, "replay.log"), replayBudget)
-		replays[dir] = r
-	}
-	return r
-}
-
-// replayRecord is one line of the log: the state of one block. A later line for
-// the same key replaces it. It holds hashes, offsets and aliases, no text.
-type replayRecord struct {
-	Key       []byte
-	Spans     []proseSpan `json:",omitempty"`
-	Ambiguous bool        `json:",omitempty"`
-}
-
-func (s proseSpan) MarshalJSON() ([]byte, error) {
-	return json.Marshal([]any{s.start, s.end, s.alias})
-}
-
-func (s *proseSpan) UnmarshalJSON(raw []byte) error {
-	return json.Unmarshal(raw, &[]any{&s.start, &s.end, &s.alias})
-}
-
-func (e *replayEntry) cost() int { return 1 + len(e.spans) }
-
-// line starts with the newline, so a line cut short by a kill spoils only itself.
-func (e *replayEntry) line() []byte {
-	raw, _ := json.Marshal(replayRecord{e.key[:], e.spans, e.ambiguous})
-	return append([]byte{'\n'}, raw...)
-}
-
-func (r *proseReplay) load() {
-	f, err := os.OpenFile(r.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	raw, _ := io.ReadAll(f)
-	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
-		var rec replayRecord
-		if json.Unmarshal(line, &rec) != nil || len(rec.Key) != sha256.Size {
-			continue
-		}
-		e := &replayEntry{[32]byte(rec.Key), rec.Spans, rec.Ambiguous}
-		r.set(e)
-		r.logged += e.cost()
-	}
-}
-
-// record appends e to the log and rewrites the log once forgotten blocks
-// outweigh the budget. It is best effort and unsynced: a lost line costs a later
-// process rule 1 for that block, and this one still remembers it.
-func (r *proseReplay) record(e *replayEntry) {
-	r.logged += e.cost()
-	if r.logged <= 2*r.budget {
-		_ = writeLog(r.path, os.O_APPEND, e.line())
-		return
-	}
-	var all []byte
-	for at := r.recent.Back(); at != nil; at = at.Prev() {
-		all = append(all, at.Value.(*replayEntry).line()...)
-	}
-	r.logged = r.used
-	if writeLog(r.path+".new", os.O_TRUNC, all) == nil {
-		_ = os.Rename(r.path+".new", r.path)
-	}
-}
-
-func writeLog(path string, mode int, raw []byte) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW|mode, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(raw)
-	return errors.Join(err, f.Close())
-}
+var replays = newProseReplay(replayBudget)
 
 // proseTrail is a running hash of a conversation's text blocks and tool ids: the
 // parts a client sends back unchanged (cache_control and the string or block
@@ -251,32 +153,21 @@ func (m *RequestMap) followMessage(st *state, message *node) (keys [][32]byte) {
 
 // answer is the turn that records the response to this request.
 func (m *RequestMap) answer() *proseTurn {
-	return &proseTurn{root: bindingRoot(m.st.Binding), role: "assistant", trail: m.trail, settle: m.st.replay.put}
+	return &proseTurn{root: bindingRoot(m.st.Binding), role: "assistant", trail: m.trail, settle: replays.put}
 }
 
 func (r *proseReplay) put(key [32]byte, spans []proseSpan) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	e := &replayEntry{key: key, spans: spans}
-	if at, ok := r.entries[key]; ok {
-		old := at.Value.(*replayEntry)
-		if old.ambiguous || slices.Equal(old.spans, spans) {
-			r.recent.MoveToFront(at)
-			return
+	if old, ok := r.entries[key]; ok {
+		r.recent.MoveToFront(old)
+		if entry := old.Value.(*replayEntry); !slices.Equal(entry.spans, spans) {
+			entry.ambiguous = true
 		}
-		e.spans, e.ambiguous = old.spans, true
+		return
 	}
-	r.set(e)
-	r.record(e)
-}
-
-// set makes e the newest entry, in place of any other for its key.
-func (r *proseReplay) set(e *replayEntry) {
-	if old, ok := r.entries[e.key]; ok {
-		r.drop(old)
-	}
-	r.entries[e.key] = r.recent.PushFront(e)
-	r.used += e.cost()
+	r.entries[key] = r.recent.PushFront(&replayEntry{key: key, spans: spans})
+	r.used += 1 + len(spans)
 	for r.used > r.budget {
 		r.drop(r.recent.Back())
 	}
@@ -285,7 +176,7 @@ func (r *proseReplay) set(e *replayEntry) {
 func (r *proseReplay) drop(e *list.Element) {
 	entry := r.recent.Remove(e).(*replayEntry)
 	delete(r.entries, entry.key)
-	r.used -= entry.cost()
+	r.used -= 1 + len(entry.spans)
 }
 
 func (r *proseReplay) get(key [32]byte) ([]proseSpan, bool) {
@@ -303,16 +194,10 @@ func (r *proseReplay) get(key [32]byte) ([]proseSpan, bool) {
 // encodeAssistantText is encodeText for replayed assistant text; key is the
 // text's replay key.
 func (m *RequestMap) encodeAssistantText(st *state, key [32]byte, text string) (string, error) {
-	spans, ok := st.replay.get(key)
+	spans, ok := replays.get(key)
 	if ok {
 		check := RequestMap{st: *st}
-		pos := 0
 		for _, s := range spans {
-			if s.start < pos || s.end < s.start || s.end > len(text) {
-				ok = false // a damaged log line
-				break
-			}
-			pos = s.end
 			if original, held := check.proseOriginal(s.alias); !held || original != text[s.start:s.end] {
 				ok = false
 				break
