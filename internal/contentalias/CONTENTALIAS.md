@@ -84,7 +84,7 @@ though every token in it was in this session's map (dtlr, claude-opus-5-6 on CLI
 2.1.290: 4 of 8 tool turns, 2026-12-21). `proseOriginal` now restores a tool
 symbol to the caller's tool name and a property symbol to its key. A token shaped
 like a symbol that the map does not hold is still refused. A key may be any JSON
-string, NUL included: `propertyOriginal` keeps tool, path and key apart, and a
+string, NUL included: `propertyID` keeps tool, path and key apart, and a
 stored original that does not split into those three is refused too. Tests:
 `prose_tool_symbol_test.go`, `property_key_nul_test.go`.
 
@@ -115,6 +115,12 @@ The memory is in-process, least-recently-used, and bounded (`replayBudget`:
 131,072 blocks plus spans). It needs no store: a unit mints a new binding when it starts. User, system and tool_result
 text is unchanged: a declared tool name there reaches upstream as written, as it
 always has. Tests: `prose_replay_test.go`.
+
+Measured 2026-12-24 over the package tests (69 tests, 104 assistant texts; there
+is no production counter): 62 texts replay exactly and 42 use the whole-word
+fallback of rule 2 (40 ambiguous blocks, all in one test, and 2 with no entry).
+Persisting the spans across a restart was tried and cut: units mint a new binding
+at each start, so a restarted unit never looks up its old blocks.
 
 ## Near-copied tool aliases (t_7bd8c9b9)
 

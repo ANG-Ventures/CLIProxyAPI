@@ -235,11 +235,11 @@ func TestV2ProbeOnCollisionPersists(t *testing.T) {
 	if other == "" {
 		t.Skip("no probe-0 collision found within bound")
 	}
-	a1, err := st.allocate("p", other)
+	a1, err := st.allocateProperty(mustParseProperty(t, other))
 	if err != nil || a1 != squat {
 		t.Fatalf("first: %q %v", a1, err)
 	}
-	a2, err := st.allocate("p", victim)
+	a2, err := st.allocateProperty(mustParseProperty(t, victim))
 	if err != nil || a2 == squat || a2 != propertySymbol(st.Binding, victim, 1) {
 		t.Fatalf("victim did not take probe 1: %q %v", a2, err)
 	}
@@ -250,9 +250,18 @@ func TestV2ProbeOnCollisionPersists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if got, _ := re.allocate("p", victim); got != a2 {
+	if got, _ := re.allocateProperty(mustParseProperty(t, victim)); got != a2 {
 		t.Fatalf("victim alias moved after reload: %q -> %q", a2, got)
 	}
+}
+
+func mustParseProperty(t *testing.T, stored string) propertyID {
+	t.Helper()
+	id, ok := parseProperty(stored)
+	if !ok {
+		t.Fatalf("not a stored property: %q", stored)
+	}
+	return id
 }
 
 func itoa(i int) string {

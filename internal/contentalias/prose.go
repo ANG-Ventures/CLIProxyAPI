@@ -152,7 +152,8 @@ func (m *RequestMap) proseOriginal(alias string) (string, bool) {
 	case "w", "l", "t":
 		return e.Original, true
 	case "p":
-		return propertyKey(e.Original)
+		id, ok := parseProperty(e.Original)
+		return id.key, ok
 	}
 	return "", false
 }

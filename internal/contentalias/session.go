@@ -52,8 +52,8 @@ type state struct {
 	Manifest Manifest
 	Symbols  map[string]entry
 	Tools    map[string]storedTool
-	// properties indexes v2/v3 property originals -> alias (not persisted).
-	properties map[string]string
+	// properties indexes v2/v3 properties -> alias (not persisted).
+	properties map[propertyID]string
 	// tools indexes v3 tool names -> alias (not persisted).
 	tools map[string]string
 	// rawNames is Session.RawToolNames for this request (not persisted).
@@ -252,12 +252,16 @@ func (s *Session) decodeMap(raw []byte) (state, []byte, error) {
 				return st, nil, Error("store_corrupt")
 			}
 			if st.properties == nil {
-				st.properties = map[string]string{}
+				st.properties = map[propertyID]string{}
 			}
-			if _, dup := st.properties[e.Original]; dup {
+			id, ok := parseProperty(e.Original)
+			if !ok {
+				continue // names no property (parseProperty), so nothing looks it up
+			}
+			if _, dup := st.properties[id]; dup {
 				return st, nil, Error("store_corrupt")
 			}
-			st.properties[e.Original] = alias
+			st.properties[id] = alias
 			continue
 		}
 		if alias != symbol(st.Binding, e.Kind, e.Original) {
@@ -342,9 +346,6 @@ func symbol(b Binding, kind, original string) string {
 	return "dpx_v1_" + kind + "_" + digest(string(key))[:24]
 }
 func (st *state) allocate(kind, original string) (string, error) {
-	if kind == "p" && wordPairAliases(st.Binding) {
-		return st.allocateProperty(original)
-	}
 	if kind == "t" && wordPairTools(st.Binding) {
 		return st.allocateTool(original)
 	}

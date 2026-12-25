@@ -91,3 +91,21 @@ func TestUnsplittablePropertyOriginalIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// The stored form of a property is what its alias hashes, so it is pinned, and
+// it reads back as the same three parts.
+func TestPropertyIDStoredForm(t *testing.T) {
+	for want, id := range map[string]propertyID{
+		"Read\x00#\x00file_path":          {"Read", "#", "file_path"},
+		"t\x00#/properties/x\x00":         {"t", "#/properties/x", ""},
+		`["probe","#","a\u0000b"]`:        {"probe", "#", "a\x00b"},
+		`["probe","#/x\u0000b","\u003c"]`: {"probe", "#/x\x00b", "<"},
+	} {
+		if got := id.stored(); got != want {
+			t.Errorf("%+v stored as %q, want %q", id, got, want)
+		}
+		if got, ok := parseProperty(want); !ok || got != id {
+			t.Errorf("%q read as %+v %v, want %+v", want, got, ok, id)
+		}
+	}
+}
