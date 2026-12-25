@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -166,5 +167,59 @@ func TestV8SaveKeepsRole(t *testing.T) {
 	}
 	if err = ValidateV8Config(data); err != nil {
 		t.Fatalf("saved file is not valid v8: %v", err)
+	}
+}
+
+// Every top-level key only this fork has must stay live through a v8 save.
+func TestV8SaveKeepsFleetSections(t *testing.T) {
+	path := writeUnitConfig(t, `config-version: 8
+role: unit
+oauth: {auth-dir: "AUTH"}
+routing: {prompt-cache-policy: "off", retry: {request-retry: 0, max-retry-credentials: 1}}
+dpx-content-alias:
+  enabled: true
+  store-directory: "/tmp/map"
+  principal: "p"
+  session-id: "s"
+  version: v1
+  lanes: [dtlx, dslx]
+dpx-claude-extra-models:
+  - id: claude-extra
+    context-length: 1000
+kimi: {platform: plat, device-name: dev}
+`, 1)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Port = 8318
+	if err = SaveConfigPreserveComments(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("after save: err=%v, file:\n%s", err, data)
+	}
+	if saved.Port != 8318 {
+		t.Errorf("port = %d, want 8318", saved.Port)
+	}
+	if !cfg.DPXContentAlias.Enabled || !reflect.DeepEqual(saved.DPXContentAlias, cfg.DPXContentAlias) {
+		t.Errorf("dpx-content-alias = %+v, want %+v", saved.DPXContentAlias, cfg.DPXContentAlias)
+	}
+	if len(cfg.DPXClaudeExtraModels) != 1 || !reflect.DeepEqual(saved.DPXClaudeExtraModels, cfg.DPXClaudeExtraModels) {
+		t.Errorf("dpx-claude-extra-models = %+v, want %+v", saved.DPXClaudeExtraModels, cfg.DPXClaudeExtraModels)
+	}
+	if cfg.Kimi.Platform != "plat" || saved.Kimi != cfg.Kimi {
+		t.Errorf("kimi = %+v, want %+v", saved.Kimi, cfg.Kimi)
+	}
+	if err = ValidateV8Config(data); err != nil {
+		t.Errorf("saved file is not valid v8: %v", err)
+	}
+	if t.Failed() {
+		t.Logf("saved file:\n%s", data)
 	}
 }
