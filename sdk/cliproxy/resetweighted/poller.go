@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -249,9 +250,15 @@ func vendorKey(provider string) string {
 	return provider
 }
 
+// containsName reports whether name occurs in s with no letter or digit on either
+// side, so "sub-vps-1" is found in "claude-sub-vps-1@x.json" and not in "sub-vps-12".
+func containsName(s, name string) bool {
+	return regexp.MustCompile(`(?:^|[^\pL\pN])` + regexp.QuoteMeta(name) + `(?:$|[^\pL\pN])`).MatchString(s)
+}
+
 // pollUsageAce maps feed rows onto Claude credentials. Match order: an explicit
 // claude_key_map entry (auth id or email -> feed key), else the credential's
-// label/name/email containing the feed key (e.g. "sub-vps-6").
+// label/name/email containing the feed key as a whole name (e.g. "sub-vps-6").
 func (p *Poller) pollUsageAce(cfg RuntimeConfig, entries []hostAuthEntry, now time.Time) error {
 	body, status, errGet := p.httpGet(cfg.UsageAceURL, http.Header{"Accept": []string{"application/json"}})
 	if errGet != nil {
@@ -279,7 +286,7 @@ func (p *Poller) pollUsageAce(cfg RuntimeConfig, entries []hostAuthEntry, now ti
 		if key == "" {
 			haystack := strings.ToLower(entry.Label + " " + entry.Name + " " + entry.Email + " " + entry.ID)
 			for feedKey := range byKey {
-				if strings.Contains(haystack, strings.ToLower(feedKey)) {
+				if containsName(haystack, strings.ToLower(feedKey)) {
 					key = feedKey
 					break
 				}
