@@ -76,6 +76,10 @@ func (e *UpstreamStreamError) StatusCode() int { return e.status }
 // Type is the upstream error type (e.g. "overloaded_error"); "" if absent.
 func (e *UpstreamStreamError) Type() string { return e.kind }
 
-// IsRequestScoped matches dpxAliasHTTPError (the non-2xx-at-headers path):
-// the alias layer never rotates the unit's single credential on its own.
+// IsRequestScoped matches dpxAliasHTTPError (the non-2xx-at-headers path): the
+// unit's login is not blamed.
 func (e *UpstreamStreamError) IsRequestScoped() bool { return true }
+
+// RetryElsewhere is false: the alias layer never rotates the unit's single
+// credential on its own.
+func (e *UpstreamStreamError) RetryElsewhere() bool { return false }

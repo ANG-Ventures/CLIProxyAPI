@@ -13,17 +13,17 @@ import (
 
 // transientDropError mirrors the codex executor's incomplete-stream error: a
 // request-scoped 408 that the upstream produced by closing the stream before
-// response.completed. It carries the transient-upstream marker.
+// response.completed. It may be retried on another login.
 type transientDropError struct{ code int }
 
 func (e transientDropError) Error() string {
 	return "stream error: stream disconnected before completion: stream closed before response.completed"
 }
-func (e transientDropError) StatusCode() int         { return e.code }
-func (transientDropError) IsRequestScoped() bool     { return true }
-func (transientDropError) IsTransientUpstream() bool { return true }
+func (e transientDropError) StatusCode() int     { return e.code }
+func (transientDropError) IsRequestScoped() bool { return true }
+func (transientDropError) RetryElsewhere() bool  { return true }
 
-// requestFaultError is a request-scoped client fault (no transient marker).
+// requestFaultError is a request-scoped client fault (never retried elsewhere).
 type requestFaultError struct{}
 
 func (requestFaultError) Error() string         { return "invalid_request_error: bad field" }

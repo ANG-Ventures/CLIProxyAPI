@@ -511,7 +511,6 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 	}
 
 	defaultRequestRetry, maxRetryCredentials, maxWait := m.retrySettings()
-	ctx, transientRetry := withTransientRetryState(ctx, defaultRequestRetry)
 
 	var lastErr error
 	var preferredUpstreamErr error
@@ -616,9 +615,6 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 		}
 		wait, shouldRetry := m.shouldRetryAfterErrorWithAttempted(ctx, opts, errExec, attempt, normalized, retryModel, maxWait, -1, defaultRequestRetry, roundAttempted)
 		if !shouldRetry {
-			wait, shouldRetry = m.transientRetryDecision(ctx, opts, transientRetry, errExec, attempt, roundAttempted, normalized, retryModel, maxWait)
-		}
-		if !shouldRetry {
 			break
 		}
 		exceeded, errWait := m.waitForContinuityBoundedCooldown(ctx, continuitySession, wait, maxWait)
@@ -708,7 +704,6 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 	}
 
 	defaultRequestRetry, maxRetryCredentials, maxWait := m.retrySettings()
-	ctx, transientRetry := withTransientRetryState(ctx, defaultRequestRetry)
 
 	var lastErr error
 	var preferredUpstreamErr error
@@ -749,9 +744,6 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 		}
 		lastErr = keepPreferredCandidateError(lastErr, errExec)
 		wait, shouldRetry := m.shouldRetryAfterErrorWithAttempted(ctx, opts, errExec, attempt, normalized, retryModel, maxWait, -1, defaultRequestRetry, roundAttempted)
-		if !shouldRetry {
-			wait, shouldRetry = m.transientRetryDecision(ctx, opts, transientRetry, errExec, attempt, roundAttempted, normalized, retryModel, maxWait)
-		}
 		if !shouldRetry {
 			break
 		}
@@ -819,7 +811,6 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 	}
 
 	defaultRequestRetry, maxRetryCredentials, maxWait := m.retrySettings()
-	ctx, transientRetry := withTransientRetryState(ctx, defaultRequestRetry)
 
 	var lastErr error
 	var preferredUpstreamErr error
@@ -987,9 +978,6 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 			break
 		}
 		wait, shouldRetry := m.shouldRetryAfterErrorWithAttempted(ctx, opts, errStream, attempt, normalized, retryModel, maxWait, homeRetryLimit, defaultRequestRetry, roundAttempted)
-		if !shouldRetry {
-			wait, shouldRetry = m.transientRetryDecision(ctx, opts, transientRetry, errStream, attempt, roundAttempted, normalized, retryModel, maxWait)
-		}
 		if !shouldRetry {
 			break
 		}
@@ -1189,6 +1177,7 @@ type requestAuthIDSet struct {
 	verifiedScrubbingIDs    map[string]struct{}
 	executedIDs             map[string]struct{}
 	creditsEligibleIDs      map[string]struct{}
+	droppedIDs              map[string]struct{}
 	provider                string
 	credential              *Auth
 	antigravityCredentials  map[string]*Auth
@@ -1954,8 +1943,6 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 	homeMode := m.HomeEnabled()
 	homeAuthCount := 1
 	tried := make(map[string]struct{})
-	roundExcluded := map[string]struct{}{}
-	transientSeeded := false
 	// Exclude incompatible credentials before scheduling. An API key must not
 	// consume a retry slot or receive a request containing a video.
 	if codexvideo.File(ctx) != nil {
@@ -1977,11 +1964,9 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 		tried[authID] = struct{}{}
 	}
 	if !homeMode {
-		roundExcluded = m.requestRetryRoundExclusions(retryRound, defaultRequestRetry)
-		for authID := range roundExcluded {
+		for authID := range m.requestRetryRoundExclusions(retryRound, defaultRequestRetry) {
 			tried[authID] = struct{}{}
 		}
-		transientSeeded = seedTransientExclusions(ctx, tried)
 	}
 	attempted := make(map[string]struct{})
 	lastAttemptedAuthID := ""
@@ -2018,17 +2003,11 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			pickOpts = withHomeAuthCount(pickOpts, homeAuthCount)
 			pickOpts = withHomeExcludedAuthIDs(pickOpts, tried)
 		}
-		auth, executor, provider, errPick := m.pickNextMixedWithLazyDiscovery(ctx, providers, routeModel, pickOpts, tried)
+		auth, executor, provider, errPick := m.pickNextMixedAvoidingDropped(ctx, providers, routeModel, pickOpts, tried)
 		if errPick == nil {
 			updateInFlightScopeProvider(ctx, provider)
 		}
 		if errPick != nil {
-			if transientSeeded && len(attempted) == 0 {
-				// Only already-failed credentials remain: retry on one of them.
-				transientSeeded = false
-				releaseTransientExclusions(ctx, tried, roundExcluded)
-				continue
-			}
 			if shouldReturnLastErrorOnPickFailure(homeMode, lastErr, errPick) {
 				return cliproxyexecutor.Response{}, roundPickFailureError(lastErr, upstreamErr, errPick)
 			}
@@ -2041,7 +2020,6 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			setAntigravityKeepaliveMetadata(&pickOpts, keepaliveForProvider)
 		}
 		entry := logEntryWithRequestID(ctx)
-		logTransientRetryPick(ctx, entry, auth)
 		debugLogAuthSelection(entry, auth, provider, routeModel)
 		tried[auth.ID] = struct{}{}
 		execCtx := ctx
@@ -2350,8 +2328,6 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 	homeMode := m.HomeEnabled()
 	homeAuthCount := 1
 	tried := make(map[string]struct{})
-	roundExcluded := map[string]struct{}{}
-	transientSeeded := false
 	for authID := range requestRefusedAuthsFromContext(ctx) {
 		tried[authID] = struct{}{}
 	}
@@ -2359,11 +2335,9 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 		tried[authID] = struct{}{}
 	}
 	if !homeMode {
-		roundExcluded = m.requestRetryRoundExclusions(retryRound, defaultRequestRetry)
-		for authID := range roundExcluded {
+		for authID := range m.requestRetryRoundExclusions(retryRound, defaultRequestRetry) {
 			tried[authID] = struct{}{}
 		}
-		transientSeeded = seedTransientExclusions(ctx, tried)
 	}
 	attempted := make(map[string]struct{})
 	lastAttemptedAuthID := ""
@@ -2395,17 +2369,11 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 			pickOpts = withHomeAuthCount(pickOpts, homeAuthCount)
 			pickOpts = withHomeExcludedAuthIDs(pickOpts, tried)
 		}
-		auth, executor, provider, errPick := m.pickNextMixedWithLazyDiscovery(ctx, providers, routeModel, pickOpts, tried)
+		auth, executor, provider, errPick := m.pickNextMixedAvoidingDropped(ctx, providers, routeModel, pickOpts, tried)
 		if errPick == nil {
 			updateInFlightScopeProvider(ctx, provider)
 		}
 		if errPick != nil {
-			if transientSeeded && len(attempted) == 0 {
-				// Only already-failed credentials remain: retry on one of them.
-				transientSeeded = false
-				releaseTransientExclusions(ctx, tried, roundExcluded)
-				continue
-			}
 			if shouldReturnLastErrorOnPickFailure(homeMode, lastErr, errPick) {
 				return cliproxyexecutor.Response{}, roundPickFailureError(lastErr, upstreamErr, errPick)
 			}
@@ -2413,7 +2381,6 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 		}
 
 		entry := logEntryWithRequestID(ctx)
-		logTransientRetryPick(ctx, entry, auth)
 		debugLogAuthSelection(entry, auth, provider, routeModel)
 		tried[auth.ID] = struct{}{}
 		execCtx := ctx
@@ -2721,8 +2688,6 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 	homeMode := m.HomeEnabled()
 	homeAuthCount := 1
 	tried := make(map[string]struct{})
-	roundExcluded := map[string]struct{}{}
-	transientSeeded := false
 	homeExcludedAuthIDs := make(map[string]struct{})
 	for authID := range requestRefusedAuthsFromContext(ctx) {
 		tried[authID] = struct{}{}
@@ -2737,11 +2702,9 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 		homeExcludedAuthIDs[authID] = struct{}{}
 	}
 	if !homeMode {
-		roundExcluded = m.requestRetryRoundExclusions(retryRound, defaultRequestRetry)
-		for authID := range roundExcluded {
+		for authID := range m.requestRetryRoundExclusions(retryRound, defaultRequestRetry) {
 			tried[authID] = struct{}{}
 		}
-		transientSeeded = seedTransientExclusions(ctx, tried)
 	}
 	homeSameAuthRetries := make(map[string]int)
 	lastHomeAuthID := ""
@@ -2802,16 +2765,10 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 				provider = selection.Provider
 			}
 		} else {
-			auth, executor, provider, errPick = m.pickNextMixedWithLazyDiscovery(ctx, providers, routeModel, pickOpts, tried)
+			auth, executor, provider, errPick = m.pickNextMixedAvoidingDropped(ctx, providers, routeModel, pickOpts, tried)
 			if errPick == nil {
 				updateInFlightScopeProvider(ctx, provider)
 			}
-		}
-		if errPick != nil && !homeMode && transientSeeded && len(attempted) == 0 {
-			// Only already-failed credentials remain: retry on one of them.
-			transientSeeded = false
-			releaseTransientExclusions(ctx, tried, roundExcluded)
-			continue
 		}
 		if errPick != nil {
 			preferredErr := preferredExecutionAttemptError(lastErr, upstreamErr)
@@ -2921,7 +2878,6 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			setAntigravityKeepaliveMetadata(&pickOpts, keepaliveForProvider)
 		}
 		entry := logEntryWithRequestID(ctx)
-		logTransientRetryPick(ctx, entry, auth)
 		debugLogAuthSelection(entry, auth, provider, routeModel)
 		if selection != nil {
 			if errRuntimeAuth := m.bindHomeSelectionRuntimeAuth(ctx, opts, selection); errRuntimeAuth != nil {

@@ -31,10 +31,10 @@ func (codexIncompleteStreamError) IsRequestScoped() bool {
 	return true
 }
 
-// IsTransientUpstream lets the conductor retry the request on another credential
+// RetryElsewhere lets the conductor retry the request on another credential
 // (bounded by request-retry): the upstream closed the stream before
 // response.completed, which says nothing about the request or the credential.
-func (codexIncompleteStreamError) IsTransientUpstream() bool {
+func (codexIncompleteStreamError) RetryElsewhere() bool {
 	return true
 }
 
