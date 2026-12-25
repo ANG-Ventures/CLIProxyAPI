@@ -185,6 +185,10 @@ func (s *Service) commitConfigUpdate(newCfg *config.Config) configCommit {
 	}
 	// Clone before assigning the generation: callers may still hold the input snapshot.
 	newCfg = newCfg.CloneForRuntime()
+	// Recorded, not rejected: keeping the previous config would leave a unit serving.
+	if errUnit := newCfg.CheckRunningUnit(); errUnit != nil {
+		log.Errorf("refusing every Claude request until the config is fixed: %v", errUnit)
+	}
 	helps.AdvanceProxyPoolGeneration(s.proxyPoolPublisher, newCfg)
 	s.cfgMu.Lock()
 	s.cfg = newCfg

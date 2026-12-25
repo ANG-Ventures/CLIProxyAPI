@@ -144,3 +144,27 @@ func TestUnitPromptCachePolicyLiteralOff(t *testing.T) {
 		}
 	}
 }
+
+// A management save of a v8 file must not archive role as an unknown section.
+func TestV8SaveKeepsRole(t *testing.T) {
+	path := writeUnitConfig(t, "config-version: 8\nrole: unit\nrouting: {retry: {request-retry: 0, max-retry-credentials: 1}}\n", 0)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Port = 8318
+	if err = SaveConfigPreserveComments(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := LoadConfig(path)
+	if err != nil || saved.Role != RoleUnit || saved.Port != 8318 {
+		t.Fatalf("after save: err=%v, file:\n%s", err, data)
+	}
+	if err = ValidateV8Config(data); err != nil {
+		t.Fatalf("saved file is not valid v8: %v", err)
+	}
+}
