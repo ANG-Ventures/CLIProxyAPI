@@ -208,6 +208,7 @@ func TestDPXAliasCompressedErrorsDoNotEcho(t *testing.T) {
 func TestDPXAliasMissingBindingAllPaths(t *testing.T) {
 	e, req, opts := aliasFixture(t)
 	e.cfg.DPXContentAlias.SessionID = ""
+	_ = e.cfg.CheckUnit()
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; w.WriteHeader(500) }))
 	defer server.Close()

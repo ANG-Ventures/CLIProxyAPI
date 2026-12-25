@@ -52,6 +52,9 @@ func dpxAliasDeterminismGolden(t *testing.T, version string) {
 		WirelogSpool: spool, WirelogLane: "dtlx", WirelogSub: "25",
 	}}
 	cfg.ClaudeHeaderDefaults.UserAgent = dpxFixtureHeaderDefaultUA
+	if err := cfg.CheckUnit(); err != nil {
+		t.Fatal(err)
+	}
 	var seen []string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)

@@ -1,8 +1,9 @@
 package executor
 
 // D4 guard tests (spec one-cliproxyapi-lineage §7 Phase 2 Negative (a)/(b), AC9):
-// a `fleet` binary with dpx-content-alias.enabled under anything but the
-// single-principal daemon shape refuses the first confirmed-native, uncloaked
+// a `fleet` binary that is handed a config with dpx-content-alias.enabled under
+// anything but the single-principal daemon shape (a reload; startup refuses
+// before serving) refuses the first confirmed-native, uncloaked
 // Claude request with unsafe_daemon_config — never masked by
 // native_route_required — and dispatches nothing upstream. One test per
 // predicate arm, plus the shared-proxy (:18812) shape as a whole and the
@@ -28,6 +29,7 @@ func dpxShapeRun(t *testing.T, mutate func(cfg *config.Config)) (int, error) {
 	t.Helper()
 	e, req, opts := aliasFixture(t)
 	mutate(e.cfg)
+	_ = e.cfg.CheckUnit() // the loader records the verdict the executor reads
 	calls := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -137,19 +139,27 @@ func TestDPXDaemonShapeRetryLogArms(t *testing.T) {
 // not be refused by the alias-only arms.
 func TestDPXDaemonShapeReSignOnlyUnitUnaffected(t *testing.T) {
 	cfg := &config.Config{MaxRetryCredentials: 1, DPXContentAlias: config.DPXContentAlias{Enabled: false, Lane: "dslx", AuthFileCount: 3}}
-	if dpxUnsafeDaemonConfig(cfg) {
-		t.Fatal("alias-off unit refused by alias-only arms")
+	if err := cfg.CheckUnit(); err != nil {
+		t.Fatalf("alias-off unit refused by alias-only arms: %v", err)
 	}
 	cfg.DPXContentAlias.Enabled = true
-	if !dpxUnsafeDaemonConfig(cfg) {
+	if cfg.CheckUnit() == nil {
 		t.Fatal("alias-on without binding not refused")
 	}
 }
 
+// TestDPXDaemonShapeUncheckedConfigRefuses: a unit config nobody checked fails closed.
+func TestDPXDaemonShapeUncheckedConfigRefuses(t *testing.T) {
+	e, req, opts := aliasFixture(t)
+	e.cfg.UnitVerdict = ""
+	_, err := e.Execute(context.Background(), offlineAuth("http://127.0.0.1:1"), req, opts)
+	dpxAssertRefused(t, "unchecked config", 0, err)
+}
+
 // TestDPXDaemonShapeAuthDirGrowsOnReload drives the real loader: a daemon
 // config whose auth-dir holds one credential loads and serves; a second
-// credential file appears; the next (re)load snapshots count=2 and the
-// executor built from that snapshot refuses. The request path never reads the
+// credential file appears; the next reload snapshots count=2 and the executor
+// built from that snapshot refuses, and a fresh start fails. The request path never reads the
 // filesystem: the executor holding the OLD snapshot still serves until reload.
 func TestDPXDaemonShapeAuthDirGrowsOnReload(t *testing.T) {
 	dir := t.TempDir()
@@ -173,9 +183,9 @@ func TestDPXDaemonShapeAuthDirGrowsOnReload(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(yamlDoc), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	load := func() *config.Config {
+	load := func(loadFn func(string) (*config.Config, error)) *config.Config {
 		t.Helper()
-		cfg, err := config.LoadConfig(cfgPath)
+		cfg, err := loadFn(cfgPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -196,7 +206,7 @@ func TestDPXDaemonShapeAuthDirGrowsOnReload(t *testing.T) {
 		return calls, err
 	}
 
-	first := load()
+	first := load(config.LoadConfig)
 	if first.DPXContentAlias.AuthFileCount != 1 {
 		t.Fatalf("loader snapshot = %d, want 1", first.DPXContentAlias.AuthFileCount)
 	}
@@ -214,7 +224,10 @@ func TestDPXDaemonShapeAuthDirGrowsOnReload(t *testing.T) {
 	if calls, err := run(first); err != nil || calls != 1 {
 		t.Fatalf("old snapshot after growth: calls=%d err=%v, want served until reload", calls, err)
 	}
-	second := load()
+	if _, err := config.LoadConfig(cfgPath); err == nil {
+		t.Fatal("startup load accepted two credentials")
+	}
+	second := load(config.LoadConfigForReload)
 	if second.DPXContentAlias.AuthFileCount != 2 {
 		t.Fatalf("reload snapshot = %d, want 2", second.DPXContentAlias.AuthFileCount)
 	}
@@ -223,6 +236,8 @@ func TestDPXDaemonShapeAuthDirGrowsOnReload(t *testing.T) {
 	// The snapshot survives the runtime clone the service hands executors.
 	if cloned := second.CloneForRuntime(); cloned.DPXContentAlias.AuthFileCount != 2 {
 		t.Fatalf("CloneForRuntime dropped AuthFileCount: %d", cloned.DPXContentAlias.AuthFileCount)
+	} else if cloned.UnitVerdict != second.UnitVerdict {
+		t.Fatalf("CloneForRuntime dropped UnitVerdict: %q", cloned.UnitVerdict)
 	}
 }
 

@@ -38,6 +38,9 @@ func TestDPXAliasExecutorHTTP(t *testing.T) {
 	}
 	cfg := &config.Config{MaxRetryCredentials: 1, Routing: config.RoutingConfig{PromptCachePolicy: "off"}, DPXContentAlias: config.DPXContentAlias{Enabled: true, StoreDirectory: dir, Principal: binding.Principal, SessionID: binding.Session, Version: "v1"}}
 	cfg.ClaudeHeaderDefaults.UserAgent = dpxFixtureHeaderDefaultUA
+	if err := cfg.CheckUnit(); err != nil {
+		t.Fatal(err)
+	}
 	calls := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++

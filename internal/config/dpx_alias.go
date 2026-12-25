@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,12 +52,11 @@ type DPXContentAlias struct {
 	// AuthFileCount is the number of `*.json` credential files under auth-dir
 	// when this config snapshot was (re)loaded (spec one-cliproxyapi-lineage
 	// D4 / Phase 2, AC9). One principal = one credential: an alias daemon that
-	// sees more than one is the shared-proxy shape and refuses every Claude
-	// request with unsafe_daemon_config. It is a LOAD-TIME snapshot taken by
-	// the loader (CPA hot-reloads config through the watcher), never a
-	// filesystem check on the request path; an auth-dir that grows after start
-	// trips the refusal on the next reload, and between reloads the unit's
-	// auth-dir tripwire is the detector. Not settable from YAML/JSON: it is
+	// sees more than one is the shared-proxy shape and CheckUnit refuses it. It
+	// is a LOAD-TIME snapshot taken by the loader (CPA hot-reloads config
+	// through the watcher), never a filesystem check on the request path; an
+	// auth-dir that grows after start trips the refusal on the next reload, and
+	// between reloads the unit's auth-dir tripwire is the detector. Not settable from YAML/JSON: it is
 	// exported only because CloneForRuntime cannot copy unexported fields.
 	AuthFileCount int `yaml:"-" json:"-"`
 }
@@ -64,6 +65,103 @@ type DPXContentAlias struct {
 // listed at load time for a reason other than "does not exist yet". An unknown
 // credential shape is treated as the unsafe one (fail closed).
 const DPXAuthDirUnreadable = -1
+
+const (
+	// RoleShared is a proxy over many logins; RoleUnit is a daemon for one login.
+	RoleShared = "shared"
+	RoleUnit   = "unit"
+
+	// UnitVerdictSafe is the UnitVerdict of a config that may serve.
+	UnitVerdictSafe = "safe"
+)
+
+// declared reports whether the dpx-content-alias section is in use: the alias
+// is on, or a lane, lane set or wirelog spool is set (a re-sign-only unit).
+func (c DPXContentAlias) declared() bool {
+	return c.Enabled || len(c.Lanes) > 0 || c.Lane != "" || c.WirelogSpool != ""
+}
+
+// IsUnit reports whether this process is a one-login unit: the stated role, or
+// without one, whether dpx-content-alias is declared.
+func (cfg *Config) IsUnit() bool {
+	if cfg == nil {
+		return false
+	}
+	if cfg.Role != "" {
+		return cfg.Role == RoleUnit
+	}
+	return cfg.DPXContentAlias.declared()
+}
+
+// validateRole rejects an unknown role, and a stated shared role beside a
+// declared dpx-content-alias section, which only a unit may carry.
+func (cfg *Config) validateRole() error {
+	switch cfg.Role {
+	case "", RoleUnit:
+		return nil
+	case RoleShared:
+		if cfg.DPXContentAlias.declared() {
+			return errors.New("role: shared cannot be used with dpx-content-alias")
+		}
+		return nil
+	default:
+		return fmt.Errorf("role: %q is not shared|unit", cfg.Role)
+	}
+}
+
+// CheckUnit runs the unsafe-config check of a one-login unit, records the
+// result in UnitVerdict and returns the refusal. It runs when a config is
+// loaded; the request path only reads UnitVerdict. A shared proxy always passes.
+func (cfg *Config) CheckUnit() error {
+	err := cfg.validateRole()
+	if err == nil && cfg.IsUnit() {
+		if reason := cfg.unsafeUnitReason(); reason != "" {
+			err = fmt.Errorf("unsafe unit config: %s", reason)
+		}
+	}
+	cfg.UnitVerdict = UnitVerdictSafe
+	if err != nil {
+		cfg.UnitVerdict = err.Error()
+	}
+	return err
+}
+
+// unsafeUnitReason names the first setting a unit must not serve with, or "".
+// Spec one-cliproxyapi-lineage §5 D4/D7, §7 Phase 2 Negative (a), AC9.
+func (cfg *Config) unsafeUnitReason() string {
+	switch {
+	case cfg.RequestLog:
+		return "request-log must be false"
+	case cfg.Debug:
+		return "debug must be false"
+	case cfg.RequestRetry != 0:
+		return "request-retry must be 0"
+	case cfg.MaxRetryCredentials != 1:
+		return "max-retry-credentials must be 1"
+	}
+	alias := cfg.DPXContentAlias
+	if !alias.Enabled {
+		// A re-sign-only unit carries no binding and is not an alias daemon.
+		return ""
+	}
+	switch {
+	case alias.Principal == "":
+		return "dpx-content-alias.principal is empty"
+	case alias.SessionID == "":
+		return "dpx-content-alias.session-id is empty"
+	case alias.StoreDirectory == "":
+		return "dpx-content-alias.store-directory is empty"
+	case alias.AuthFileCount == DPXAuthDirUnreadable:
+		return "auth-dir cannot be read"
+	case alias.AuthFileCount > 1:
+		return fmt.Sprintf("auth-dir holds %d credential files, a unit serves one login", alias.AuthFileCount)
+	case cfg.Routing.PromptCachePolicy != "off":
+		// Any other value (absent, a typo, "Off", shadow, enforce) would run the
+		// prompt-cache resolver and write fingerprints of the PRE-alias payload.
+		return `routing.prompt-cache-policy must be the literal "off"`
+	}
+	return ""
+}
 
 // EffectiveLanes is the lane set the gate enforces: Lanes when set, else the
 // one-element set {Lane}, else nil (ungated legacy lab config).

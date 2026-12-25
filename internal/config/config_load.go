@@ -44,9 +44,30 @@ func PrepareConfigFileForUploadWithOptional(configFile string, optional bool) ([
 // LoadConfigOptional loads the config or returns the optional standby defaults
 // for missing files, directories, empty input and YAML decoding failures. A
 // valid read-only config can use a process-local generated server identity.
+// A unit with an unsafe config is an error (see CheckUnit).
 func LoadConfigOptional(configFile string, optional bool) (*Config, error) {
 	cfg, _, err := loadConfigFile(configFile, optional, false)
-	return cfg, err
+	if err != nil {
+		return nil, err
+	}
+	if errUnit := cfg.CheckUnit(); errUnit != nil {
+		return nil, errUnit
+	}
+	return cfg, nil
+}
+
+// LoadConfigForReload loads the config for a running process. An unsafe unit
+// config is returned with its refusal in UnitVerdict, not as an error: a failed
+// reload keeps the previous config, and the unit would go on serving.
+func LoadConfigForReload(configFile string) (*Config, error) {
+	cfg, _, err := loadConfigFile(configFile, false, false)
+	if err != nil {
+		return nil, err
+	}
+	if errUnit := cfg.CheckUnit(); errUnit != nil {
+		log.Errorf("refusing every Claude request until the config is fixed: %v", errUnit)
+	}
+	return cfg, nil
 }
 
 func loadConfigFile(configFile string, optional, forUpload bool) (cfg *Config, snapshot []byte, err error) {
@@ -90,8 +111,8 @@ func loadConfigFile(configFile string, optional, forUpload bool) (cfg *Config, s
 		}
 		if !forUpload {
 			cfg.sanitizeStartupConfig()
-			// Content-alias daemon shape (D4): snapshot the credential count at load so the
-			// alias seam can refuse a multi-credential (shared-proxy) shape. Alias-off
+			// Content-alias daemon shape (D4): snapshot the credential count at load so
+			// CheckUnit can refuse a multi-credential (shared-proxy) shape. Alias-off
 			// deployments skip this entirely.
 			if cfg.DPXContentAlias.Enabled {
 				cfg.DPXContentAlias.SnapshotAuthFiles(cfg.AuthDir)

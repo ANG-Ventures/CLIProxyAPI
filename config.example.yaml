@@ -1620,3 +1620,10 @@ plugins:
 #     switch-project: true
 #     switch-preview-model: true
 # antigravity-credits moved to oauth.providers.antigravity.antigravity-credits.
+
+# fleet: what this process is. `shared` serves many logins; `unit` serves one login and
+# refuses to start with an unsafe config (request-log or debug on, request-retry not 0,
+# max-retry-credentials not 1, and with dpx-content-alias.enabled an incomplete binding, more
+# than one credential file, or routing.prompt-cache-policy not `off`). Without it, a config
+# that uses dpx-content-alias is a unit and any other is shared.
+# role: shared

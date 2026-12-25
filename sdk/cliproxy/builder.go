@@ -258,6 +258,9 @@ func (b *Builder) Build() (*Service, error) {
 	if errValidate := b.cfg.Meta.Validate(); errValidate != nil {
 		return nil, fmt.Errorf("cliproxy: validate Meta configuration: %w", errValidate)
 	}
+	if errUnit := b.cfg.CheckUnit(); errUnit != nil {
+		return nil, fmt.Errorf("cliproxy: %w", errUnit)
+	}
 	b.cfg.NormalizePluginsConfig()
 	if errResolvePluginsDir := b.cfg.ResolvePluginsDir(); errResolvePluginsDir != nil && b.cfg.Plugins.Enabled {
 		return nil, fmt.Errorf("cliproxy: %w", errResolvePluginsDir)

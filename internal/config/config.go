@@ -19,7 +19,14 @@ type Config struct {
 	Models ModelCatalogs `yaml:"models" json:"models"`
 
 	SDKConfig `yaml:",inline"`
+	// Role is what this process is: RoleShared or RoleUnit. Empty = derived from
+	// dpx-content-alias (see IsUnit).
+	Role            string          `yaml:"role,omitempty" json:"role,omitempty"`
 	DPXContentAlias DPXContentAlias `yaml:"dpx-content-alias" json:"dpx-content-alias"`
+	// UnitVerdict is the last CheckUnit result: empty = never checked,
+	// UnitVerdictSafe, or the reason a unit is refused. Not settable from
+	// YAML/JSON; exported because CloneForRuntime copies exported fields only.
+	UnitVerdict string `yaml:"-" json:"-"`
 	// DPXClaudeExtraModels are Claude ids registered for Claude OAuth credentials beside the
 	// catalog (t_4daada69). Empty = the catalog alone.
 	DPXClaudeExtraModels []DPXClaudeExtraModel `yaml:"dpx-claude-extra-models,omitempty" json:"dpx-claude-extra-models,omitempty"`
