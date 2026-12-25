@@ -1933,7 +1933,7 @@ func CredentialRetryRoundStateEligible(lastErr *Error, quotaExceeded bool) bool 
 	if lastErr == nil {
 		return quotaExceeded
 	}
-	return isCredentialRetryRoundStatus(statusCodeFromResult(lastErr))
+	return lastErr.RetryElsewhere() || isCredentialRetryRoundStatus(statusCodeFromResult(lastErr))
 }
 
 func (m *Manager) closestCooldownWait(providers []string, model string, attempt int, eligibility authSelectionEligibility, pinnedAuthID string, defaultRequestRetry int) (time.Duration, bool) {
@@ -2133,7 +2133,8 @@ func (m *Manager) shouldRetryAfterErrorWithAttempted(ctx context.Context, opts c
 	if status == http.StatusOK {
 		return 0, false
 	}
-	if isRequestInvalidError(err) || isRequestStopError(err) || isSchedulerRejectError(err) || isCredentialTerminatedError(err) {
+	elsewhere := !m.HomeEnabled() && retryElsewhere(err)
+	if (!elsewhere && isRequestInvalidError(err)) || isRequestStopError(err) || isSchedulerRejectError(err) || isCredentialTerminatedError(err) {
 		return 0, false
 	}
 	if m.HomeEnabled() {
@@ -2205,8 +2206,11 @@ func (m *Manager) shouldRetryAfterErrorWithAttempted(ctx context.Context, opts c
 			pinnedAuthID = boundAuthID
 		}
 	}
-	if !isRequestRetryRoundError(err) || !m.retryAllowedForRequest(ctx, attempt, providers, model, eligibility, pinnedAuthID, defaultRequestRetry, opts.Headers) {
+	if (!elsewhere && !isRequestRetryRoundError(err)) || !m.retryAllowedForRequest(ctx, attempt, providers, model, eligibility, pinnedAuthID, defaultRequestRetry, opts.Headers) {
 		return 0, false
+	}
+	if elsewhere {
+		recordRequestDroppedAuths(ctx, attempted)
 	}
 	wait, found := m.closestCooldownWaitWithAttemptedForRequest(ctx, providers, model, attempt, eligibility, pinnedAuthID, defaultRequestRetry, status, attempted, opts.Headers)
 	if found {

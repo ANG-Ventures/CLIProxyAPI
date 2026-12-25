@@ -2,27 +2,30 @@ package auth
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
 // transientDropError mirrors the codex executor's incomplete-stream error: a
 // request-scoped 408 that the upstream produced by closing the stream before
-// response.completed. It carries the transient-upstream marker.
+// response.completed. It may be retried on another login.
 type transientDropError struct{ code int }
 
 func (e transientDropError) Error() string {
 	return "stream error: stream disconnected before completion: stream closed before response.completed"
 }
-func (e transientDropError) StatusCode() int         { return e.code }
-func (transientDropError) IsRequestScoped() bool     { return true }
-func (transientDropError) IsTransientUpstream() bool { return true }
+func (e transientDropError) StatusCode() int     { return e.code }
+func (transientDropError) IsRequestScoped() bool { return true }
+func (transientDropError) RetryElsewhere() bool  { return true }
 
-// requestFaultError is a request-scoped client fault (no transient marker).
+// requestFaultError is a request-scoped client fault (never retried elsewhere).
 type requestFaultError struct{}
 
 func (requestFaultError) Error() string         { return "invalid_request_error: bad field" }
@@ -43,6 +46,7 @@ type transientRetryExecutor struct {
 	identifier string
 	failures   int
 	failErr    error
+	thenErr    error // when set, every failure after the first
 	streamMode transientStreamMode
 
 	mu    sync.Mutex
@@ -58,6 +62,13 @@ func (e *transientRetryExecutor) record(id string) int {
 	return len(e.calls)
 }
 
+func (e *transientRetryExecutor) errFor(call int) error {
+	if call > 1 && e.thenErr != nil {
+		return e.thenErr
+	}
+	return e.failErr
+}
+
 func (e *transientRetryExecutor) callIDs() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -66,7 +77,7 @@ func (e *transientRetryExecutor) callIDs() []string {
 
 func (e *transientRetryExecutor) Execute(_ context.Context, auth *Auth, _ cliproxyexecutor.Request, _ cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
 	if n := e.record(auth.ID); n <= e.failures {
-		return cliproxyexecutor.Response{}, e.failErr
+		return cliproxyexecutor.Response{}, e.errFor(n)
 	}
 	return cliproxyexecutor.Response{Payload: []byte(`{"ok":true}`)}, nil
 }
@@ -96,7 +107,7 @@ func (e *transientRetryExecutor) ExecuteStream(_ context.Context, auth *Auth, _ 
 		close(ch)
 		return &cliproxyexecutor.StreamResult{Chunks: ch}, nil
 	default:
-		return nil, e.failErr
+		return nil, e.errFor(n)
 	}
 }
 
@@ -276,4 +287,175 @@ func TestTransientRetry_BudgetBoundedByRequestRetry(t *testing.T) {
 	if calls := exec.callIDs(); len(calls) != 3 {
 		t.Fatalf("upstream calls = %v, want 3 (1 + request-retry 2)", calls)
 	}
+}
+
+// With one login the retry reuses it instead of failing the pick.
+func TestTransientRetry_OnlyLoginIsReused(t *testing.T) {
+	for name, run := range transientRetryRunners {
+		t.Run(name, func(t *testing.T) {
+			exec := &transientRetryExecutor{identifier: "transient-retry-g-" + name, failures: 1, failErr: transientDropError{code: http.StatusRequestTimeout}}
+			manager := newTransientRetryManager(t, 1, exec, "transient-model-g", "tr-g-1-"+name)
+			if err := run(manager, exec.identifier, "transient-model-g"); err != nil {
+				t.Fatalf("error = %v, want success on the same login; calls=%v", err, exec.callIDs())
+			}
+			if calls := exec.callIDs(); len(calls) != 2 {
+				t.Fatalf("upstream calls = %v, want 2", calls)
+			}
+		})
+	}
+}
+
+// Every login is tried once before a dropped one is used again.
+func TestTransientRetry_EachDropMovesToAFreshLogin(t *testing.T) {
+	for name, run := range transientRetryRunners {
+		t.Run(name, func(t *testing.T) {
+			exec := &transientRetryExecutor{identifier: "transient-retry-h-" + name, failures: 3, failErr: transientDropError{code: http.StatusRequestTimeout}}
+			manager := newTransientRetryManager(t, 3, exec, "transient-model-h", "tr-h-1-"+name, "tr-h-2-"+name, "tr-h-3-"+name)
+			if err := run(manager, exec.identifier, "transient-model-h"); err != nil {
+				t.Fatalf("error = %v, want success on the fourth call; calls=%v", err, exec.callIDs())
+			}
+			calls := exec.callIDs()
+			if len(calls) != 4 || calls[0] == calls[1] || calls[0] == calls[2] || calls[1] == calls[2] {
+				t.Fatalf("upstream calls = %v, want three different logins, then a reuse", calls)
+			}
+		})
+	}
+}
+
+// A login that dropped is not picked again inside the retry round, so a second,
+// different failure does not add calls beyond request-retry.
+func TestTransientRetry_DroppedLoginStaysOutOfTheRetryRound(t *testing.T) {
+	for name, run := range transientRetryRunners {
+		t.Run(name, func(t *testing.T) {
+			exec := &transientRetryExecutor{identifier: "transient-retry-i-" + name, failures: 100, failErr: transientDropError{code: http.StatusRequestTimeout}, thenErr: &Error{HTTPStatus: http.StatusInternalServerError, Message: "boom"}}
+			manager := newTransientRetryManager(t, 1, exec, "transient-model-i", "tr-i-1-"+name, "tr-i-2-"+name)
+			if err := run(manager, exec.identifier, "transient-model-i"); err == nil {
+				t.Fatal("error = nil, want the second failure")
+			}
+			assertTwoDistinctCalls(t, exec.callIDs())
+		})
+	}
+}
+
+// Empty streams on every login retry within the request-retry budget and wait out
+// a cooldown only when it fits in max-retry-interval.
+func TestTransientRetry_StreamEmptyEverywhere(t *testing.T) {
+	prev := transientErrorCooldownSeconds.Load()
+	t.Cleanup(func() { transientErrorCooldownSeconds.Store(prev) })
+	for _, tc := range []struct {
+		name            string
+		logins, retries int
+		cooldownSeconds int64
+		wantCalls       int
+	}{
+		{"no cooldown, one login", 1, 2, -1, 3},
+		{"no cooldown, two logins", 2, 2, -1, 6},
+		{"cooldown fits the wait", 1, 1, 1, 2},
+		{"cooldown exceeds the wait", 2, 2, 60, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transientErrorCooldownSeconds.Store(tc.cooldownSeconds)
+			exec := &transientRetryExecutor{identifier: fmt.Sprintf("transient-retry-j-%d-%d", tc.logins, tc.cooldownSeconds), failures: 100, streamMode: transientStreamEmpty}
+			ids := []string{exec.identifier + "-a", exec.identifier + "-b"}[:tc.logins]
+			manager := newTransientRetryManager(t, tc.retries, exec, "transient-model-j", ids...)
+			if err := transientRetryRunners["stream"](manager, exec.identifier, "transient-model-j"); err == nil {
+				t.Fatal("error = nil, want empty_stream")
+			}
+			if calls := exec.callIDs(); len(calls) != tc.wantCalls {
+				t.Fatalf("upstream calls = %v, want %d", calls, tc.wantCalls)
+			}
+		})
+	}
+}
+
+// When the retry round picks a login whose upstream models are all cooling, that login
+// is skipped without a call, and the login that dropped the request is reused.
+func TestTransientRetry_DroppedLoginReusedAfterModellessPick(t *testing.T) {
+	const alias = "transient-model-k"
+	for name, run := range transientRetryRunners {
+		t.Run(name, func(t *testing.T) {
+			exec := &transientRetryExecutor{identifier: openAICompatPoolProviderKey, failures: 1, failErr: transientDropError{code: http.StatusRequestTimeout}}
+			manager := NewManager(nil, &FillFirstSelector{}, nil)
+			manager.SetRetryConfig(1, 20*time.Second, 0)
+			manager.SetConfig(&internalconfig.Config{OpenAICompatibility: []internalconfig.OpenAICompatibility{{
+				Name:   "pool",
+				Models: []internalconfig.OpenAICompatibilityModel{{Name: "up-1", Alias: alias}, {Name: "up-2", Alias: alias}},
+			}}})
+			manager.RegisterExecutor(exec)
+			dropped, modelless := "tr-k-a-"+name, "tr-k-b-"+name
+			for id, priority := range map[string]string{dropped: "2", modelless: "1"} {
+				auth := &Auth{ID: id, Provider: openAICompatPoolProviderKey, Status: StatusActive, Attributes: map[string]string{
+					"api_key": "test-key", "compat_name": "pool", "provider_key": openAICompatPoolProviderKey, "priority": priority,
+				}}
+				if id == modelless {
+					until := time.Now().Add(time.Hour)
+					auth.ModelStates = map[string]*ModelState{
+						"up-1": {Status: StatusError, Unavailable: true, NextRetryAfter: until},
+						"up-2": {Status: StatusError, Unavailable: true, NextRetryAfter: until},
+					}
+				}
+				registry.GetGlobalRegistry().RegisterClient(id, openAICompatPoolProviderKey, []*registry.ModelInfo{{ID: alias}})
+				t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
+				if _, errRegister := manager.Register(context.Background(), auth); errRegister != nil {
+					t.Fatalf("register %s: %v", id, errRegister)
+				}
+			}
+			modellessAuth, _ := manager.GetByID(modelless)
+			if models, _ := manager.preparedExecutionModels(modellessAuth, alias); len(models) != 0 {
+				t.Fatalf("models on %s = %v, want none usable", modelless, models)
+			}
+
+			err := run(manager, openAICompatPoolProviderKey, alias)
+			if calls := exec.callIDs(); err != nil || len(calls) != 2 || calls[0] != dropped || calls[1] != dropped {
+				t.Fatalf("calls=%v err=%v, want [%s %s] and success", calls, err, dropped, dropped)
+			}
+		})
+	}
+}
+
+// The dropped logins are released once per round. Releasing them again would loop when
+// the reused login is skipped too.
+func TestTransientRetry_DroppedLoginReleasedOncePerRound(t *testing.T) {
+	exec := &transientRetryExecutor{identifier: "transient-retry-l"}
+	manager := newTransientRetryManager(t, 1, exec, "transient-model-l", "tr-l-1")
+	ctx := withRequestAttemptedAuths(context.Background())
+	recordRequestDroppedAuths(ctx, map[string]struct{}{"tr-l-1": {}})
+
+	tried := map[string]struct{}{}
+	dropped := excludeDroppedLogins(ctx, tried)
+	pick := func() (*Auth, error) {
+		auth, _, _, err := manager.pickNextMixedAvoidingDropped(ctx, []string{exec.identifier}, "transient-model-l", cliproxyexecutor.Options{}, tried, nil, &dropped)
+		return auth, err
+	}
+	auth, err := pick()
+	if err != nil || auth.ID != "tr-l-1" {
+		t.Fatalf("first pick = %v, %v, want the dropped login", auth, err)
+	}
+	tried[auth.ID] = struct{}{}
+	if auth, err = pick(); err == nil {
+		t.Fatalf("second pick = %s, want an error", auth.ID)
+	}
+}
+
+var transientRetryRunners = map[string]func(*Manager, string, string) error{
+	"execute": func(m *Manager, provider, model string) error {
+		_, err := m.Execute(context.Background(), []string{provider}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{})
+		return err
+	},
+	"count": func(m *Manager, provider, model string) error {
+		_, err := m.ExecuteCount(context.Background(), []string{provider}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{})
+		return err
+	},
+	"stream": func(m *Manager, provider, model string) error {
+		result, err := m.ExecuteStream(context.Background(), []string{provider}, cliproxyexecutor.Request{Model: model}, cliproxyexecutor.Options{Stream: true})
+		if err != nil {
+			return err
+		}
+		for chunk := range result.Chunks {
+			if chunk.Err != nil {
+				err = chunk.Err
+			}
+		}
+		return err
+	},
 }

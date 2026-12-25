@@ -171,6 +171,9 @@ func (e dpxAliasHTTPError) Error() string {
 func (e dpxAliasHTTPError) StatusCode() int       { return e.code }
 func (e dpxAliasHTTPError) IsRequestScoped() bool { return true }
 
+// RetryElsewhere is false: an aliased request stays on the unit's own login.
+func (e dpxAliasHTTPError) RetryElsewhere() bool { return false }
+
 // dpxAliasUpstreamError reads (bounded) and decodes a non-2xx upstream body and
 // returns it with the request's aliases restored. The response body is closed.
 func dpxAliasUpstreamError(resp *http.Response, m *contentalias.RequestMap) dpxAliasHTTPError {
