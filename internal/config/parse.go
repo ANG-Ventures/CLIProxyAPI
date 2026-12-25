@@ -22,6 +22,7 @@ func ParseConfigBytes(data []byte) (*Config, error) {
 	parsed.cfg.sanitizeStartupConfig()
 	// Only recorded here: Home applies parsed payloads to a running process, where an
 	// error would keep the previous config serving. Startup refuses in Builder.Build.
+	// Both count the credential files (CheckRunningUnit): auth-dir may still change.
 	_ = parsed.cfg.CheckUnit()
 	return parsed.cfg, nil
 }

@@ -126,6 +126,16 @@ func (cfg *Config) CheckUnit() error {
 	return err
 }
 
+// CheckRunningUnit is CheckUnit for a config about to become the running one: it
+// first counts the credential files of the auth-dir in effect, which a store may
+// have set after the config was parsed.
+func (cfg *Config) CheckRunningUnit() error {
+	if cfg.DPXContentAlias.Enabled {
+		cfg.DPXContentAlias.SnapshotAuthFiles(cfg.AuthDir)
+	}
+	return cfg.CheckUnit()
+}
+
 // unsafeUnitReason names the first setting a unit must not serve with, or "".
 // Spec one-cliproxyapi-lineage §5 D4/D7, §7 Phase 2 Negative (a), AC9.
 func (cfg *Config) unsafeUnitReason() string {
@@ -177,7 +187,7 @@ func (c DPXContentAlias) EffectiveLanes() []string {
 
 // SnapshotAuthFiles records the number of `*.json` files directly under
 // authDir (a leading `~` expands to the user's home; empty = DefaultAuthDir)
-// into AuthFileCount. Called by the loader only for an alias-enabled config, so
+// into AuthFileCount. Called only for an alias-enabled config, so
 // a non-alias deployment never touches its auth-dir at load (off = upstream).
 func (c *DPXContentAlias) SnapshotAuthFiles(authDir string) {
 	c.AuthFileCount = CountDPXAuthFiles(authDir)
