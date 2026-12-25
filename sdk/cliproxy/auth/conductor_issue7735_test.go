@@ -409,11 +409,11 @@ func TestPrepareRequestAfterAuth_ClonesMetadataPassedToInterceptor_Issue7735(t *
 		}
 	})
 
-	t.Run("nil metadata stays nil when passed to interceptor", func(t *testing.T) {
-		var sawNil bool
+	t.Run("nil metadata carries only the provider to the interceptor and stays nil in the options", func(t *testing.T) {
+		var saw map[string]any
 		opts := cliproxyexecutor.Options{
 			RequestAfterAuthInterceptor: func(_ context.Context, req cliproxyexecutor.RequestAfterAuthInterceptRequest) cliproxyexecutor.RequestAfterAuthInterceptResponse {
-				sawNil = req.Metadata == nil
+				saw = req.Metadata
 				return cliproxyexecutor.RequestAfterAuthInterceptResponse{}
 			},
 		}
@@ -421,8 +421,8 @@ func TestPrepareRequestAfterAuth_ClonesMetadataPassedToInterceptor_Issue7735(t *
 		if errIntercept != nil {
 			t.Fatalf("prepareRequestAfterAuth error = %v", errIntercept)
 		}
-		if !sawNil {
-			t.Fatalf("expected interceptor to receive nil Metadata when opts.Metadata is nil")
+		if len(saw) != 1 || saw[cliproxyexecutor.SessionAffinityProviderMetadataKey] != "openai" {
+			t.Fatalf("interceptor Metadata = %#v, want only the selected provider", saw)
 		}
 		if finalOpts.Metadata != nil {
 			t.Fatalf("finalOpts.Metadata = %#v, want nil", finalOpts.Metadata)
