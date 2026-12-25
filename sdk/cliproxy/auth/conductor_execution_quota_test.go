@@ -382,3 +382,29 @@ func TestPrepareRequestAfterAuth_OverridesPath_Issue6196(t *testing.T) {
 		t.Fatalf("final request path = %v, want /v1/images/generations", gotPath)
 	}
 }
+
+// The interceptor is told the selected provider; the pool name selection stored
+// stays in the options, because OnResult keys the session cache by it.
+func TestAfterAuthInterceptorIsToldSelectedProvider(t *testing.T) {
+	const key = cliproxyexecutor.SessionAffinityProviderMetadataKey
+	for _, metadata := range []map[string]any{nil, {key: "mixed"}} {
+		var told any
+		opts := cliproxyexecutor.Options{
+			Metadata: metadata,
+			RequestAfterAuthInterceptor: func(_ context.Context, req cliproxyexecutor.RequestAfterAuthInterceptRequest) cliproxyexecutor.RequestAfterAuthInterceptResponse {
+				told = req.Metadata[key]
+				return cliproxyexecutor.RequestAfterAuthInterceptResponse{}
+			},
+		}
+		_, finalOpts, err := prepareRequestAfterAuth(context.Background(), nil, nil, "openai-compatible-acme", cliproxyexecutor.Request{}, opts, "m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if told != "openai-compatible-acme" {
+			t.Errorf("metadata %v: interceptor was told %v", metadata, told)
+		}
+		if len(metadata) > 0 && finalOpts.Metadata[key] != "mixed" {
+			t.Errorf("selection namespace changed to %v", finalOpts.Metadata[key])
+		}
+	}
+}

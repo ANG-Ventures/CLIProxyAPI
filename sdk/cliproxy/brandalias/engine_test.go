@@ -38,8 +38,8 @@ func TestConfigRefusesExceptionLane(t *testing.T) {
 	}
 }
 
-// Policy conformance (card test v): an excepted lane, an openai target (kimi
-// or a relay loopback) and an unlisted lane are all pass-throughs.
+// Policy conformance (card test v): an excepted lane, our own relay, a provider
+// the policy does not list and a lane not in the config are all pass-throughs.
 func TestPolicyPassThroughs(t *testing.T) {
 	e := enabledEngine(t, "enabled: true\nmode: enabled\nlanes: [antigravity]\n")
 	cases := []struct {
@@ -49,7 +49,12 @@ func TestPolicyPassThroughs(t *testing.T) {
 		{"codex", "codex", ReasonPolicyException, nil},
 		{"xai via metadata", "codex", ReasonPolicyException, map[string]any{metaAffinityProvider: "xai"}},
 		{"kimi via metadata", "openai", ReasonPolicyException, map[string]any{metaAffinityProvider: "kimi"}},
-		{"openai-compatibility loopback", "openai", "openai_target_skipped", nil},
+		{"kimi on the claude format", "claude", ReasonPolicyException, map[string]any{metaAffinityProvider: "kimi"}},
+		{"our own relay", "openai", "openai_target_skipped", map[string]any{metaAffinityProvider: "openai-compatible-claude"}},
+		{"new openai-format vendor", "openai", "provider_unlisted", map[string]any{metaAffinityProvider: "openai-compatible-acme"}},
+		{"new codex-format vendor", "codex", "provider_unlisted", map[string]any{metaAffinityProvider: "acme"}},
+		{"openai with no provider", "openai", "provider_unknown", nil},
+		{"openai with only the pool name", "openai", "provider_unknown", map[string]any{metaAffinityProvider: "mixed"}},
 		{"claude not in lanes", "claude", ReasonLaneNotEnabled, nil},
 		{"gemini not in lanes", "gemini", ReasonLaneNotEnabled, nil},
 		{"unknown", "interactions", "unknown_lane", nil},
@@ -284,7 +289,7 @@ func TestDeterministicAcrossRequests(t *testing.T) {
 func TestResolveLane(t *testing.T) {
 	for _, c := range []struct{ to, lane, reason string }{
 		{"antigravity", "antigravity", ""}, {"claude", "claude", ""}, {"gemini", "gemini", ""},
-		{"codex", "", "policy_exception"}, {"openai", "", "openai_target_skipped"}, {"", "", "to_format_unset"}, {"interactions", "", "unknown_lane"},
+		{"codex", "", "policy_exception"}, {"openai", "", "provider_unknown"}, {"", "", "to_format_unset"}, {"interactions", "", "unknown_lane"},
 	} {
 		if lane, reason := ResolveLane(c.to, nil); lane != c.lane || reason != c.reason {
 			t.Fatalf("%q: got (%q,%q) want (%q,%q)", c.to, lane, reason, c.lane, c.reason)

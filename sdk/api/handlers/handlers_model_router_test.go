@@ -255,6 +255,9 @@ func TestHandlerModelRouterDirectExecutorRunsAfterAuthInterceptor(t *testing.T) 
 	if host.afterAuthReq.SourceFormat != "openai" || host.afterAuthReq.ToFormat != "codex" {
 		t.Fatalf("after-auth formats = %q -> %q, want openai -> codex", host.afterAuthReq.SourceFormat, host.afterAuthReq.ToFormat)
 	}
+	if got := host.afterAuthReq.Metadata[coreexecutor.SessionAffinityProviderMetadataKey]; got != targetPluginID {
+		t.Fatalf("after-auth provider = %v, want %q", got, targetPluginID)
+	}
 	if host.afterAuthReq.Model != originalModel || host.afterAuthReq.RequestedModel != originalModel {
 		t.Fatalf("after-auth models = %q/%q, want original model", host.afterAuthReq.Model, host.afterAuthReq.RequestedModel)
 	}
