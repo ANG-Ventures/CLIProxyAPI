@@ -1580,8 +1580,8 @@ func applyClaudeHeadersWithDeviceProfile(
 		if advisorNeeded {
 			baseBetas = withClaudeAdvisorToolBeta(baseBetas)
 		}
-		// Fleet seam: off keeps the caller's beta list (claude_fleet_first_party_switch.go).
-		willMergePassthroughFirstParty := fleetClaudePassthroughFirstPartyCompletion && isAnthropicBase && !countTokens && !helperProfile && !wirePolicy.Uncloak && !wirePolicy.ExplicitNever && !helps.IsClaudeProbeOrHelperRequest(body) && (applyCLIFingerprint || useOAuthBetas)
+		// Fleet seam: off keeps the caller's beta list (helps/fleet_client_profile.go).
+		willMergePassthroughFirstParty := helps.FleetClientProfile.PassthroughFirstPartyCompletion && isAnthropicBase && !countTokens && !helperProfile && !wirePolicy.Uncloak && !wirePolicy.ExplicitNever && !helps.IsClaudeProbeOrHelperRequest(body) && (applyCLIFingerprint || useOAuthBetas)
 		// Measured Haiku helper requests already carry their own cache-ttl beta
 		// choice (omitting extended-cache-ttl on 2.1.220/2.1.280/2.1.351 probes/title
 		// helpers), while helpers arriving via ANTHROPIC_BASE_URL still need
@@ -1940,7 +1940,7 @@ func applyClaudeHeadersWithDeviceProfile(
 	// authoritative defaults instead.
 	// Fleet seam: passthrough (uncloaked) requests get none of these unless the
 	// switch is on; a caller's own values are forwarded above.
-	if (fleetClaudePassthroughFirstPartyCompletion || wirePolicy.Cloak) && isAnthropicBase && !countTokens && !helperProfile && !wirePolicy.Uncloak && !wirePolicy.ExplicitNever && !helps.IsClaudeProbeOrHelperRequest(body) {
+	if (helps.FleetClientProfile.PassthroughFirstPartyCompletion || wirePolicy.Cloak) && isAnthropicBase && !countTokens && !helperProfile && !wirePolicy.Uncloak && !wirePolicy.ExplicitNever && !helps.IsClaudeProbeOrHelperRequest(body) {
 		isSubagent := helps.IsClaudeSubagentRequest(incomingHeaders, body)
 		if !isSubagent {
 			if r.Header.Get("X-Claude-1P-Request-Class") == "" {

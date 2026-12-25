@@ -863,7 +863,7 @@ func claudeCCHFallbackBillingHeader(ctx context.Context, cfg *config.Config, pay
 
 // completeTurn gates upstream 704d76b3's cc_turn_origin / cc_prompt_index /
 // cc_turn_index on the fallback block: callers pass
-// fleetClaudePassthroughFirstPartyCompletion || cloaked, so with the fleet switch
+// helps.FleetClientProfile.PassthroughFirstPartyCompletion || cloaked, so with the fleet switch
 // off an uncloaked fallback block equals v8.1.8's (CLIProxyAPI#16, t_1913da66).
 func claudeCCHFallbackBillingHeaderDoc(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth, doc *ojson.Doc, entrypoint string, completeTurn bool) string {
 	isProbeOrHelper := isClaudeProbeOrHelperRequestDoc(doc)

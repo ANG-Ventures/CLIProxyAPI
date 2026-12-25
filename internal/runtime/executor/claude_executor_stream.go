@@ -142,8 +142,8 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	if !isProbeOrHelper {
 		isProbeOrHelper = isClaudeProbeOrHelperRequestDoc(doc)
 	}
-	// Fleet seam: off keeps the v8.1.8 passthrough wire (claude_fleet_first_party_switch.go).
-	passthroughFirstParty := fleetClaudePassthroughFirstPartyCompletion && confirmedClaudeCode && !cloaked && !wirePolicy.ExplicitNever && !wirePolicy.Uncloak && fp.ProfileClaudeCodeCLI && isAnthropicUpstreamBase(baseURL)
+	// Fleet seam: off keeps the v8.1.8 passthrough wire (helps/fleet_client_profile.go).
+	passthroughFirstParty := helps.FleetClientProfile.PassthroughFirstPartyCompletion && confirmedClaudeCode && !cloaked && !wirePolicy.ExplicitNever && !wirePolicy.Uncloak && fp.ProfileClaudeCodeCLI && isAnthropicUpstreamBase(baseURL)
 	if passthroughFirstParty && !isProbeOrHelper && !claudeCodeDetection.HelperProfile {
 		if errBilling := completeClaudePassthroughBillingTurnFieldsDoc(ctx, e.cfg, auth, incomingHeaders, doc, cchSigning, claudeCodeDetection.Entrypoint, isProbeOrHelper); errBilling != nil {
 			return nil, errBilling
@@ -283,7 +283,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 			if cloaked {
 				fallbackEntrypoint = wireSettings.effectiveEntrypoint()
 			}
-			cchBilling = claudeCCHFallbackBillingHeaderDoc(ctx, e.cfg, auth, doc, fallbackEntrypoint, fleetClaudePassthroughFirstPartyCompletion || cloaked)
+			cchBilling = claudeCCHFallbackBillingHeaderDoc(ctx, e.cfg, auth, doc, fallbackEntrypoint, helps.FleetClientProfile.PassthroughFirstPartyCompletion || cloaked)
 		}
 		err = ensureClaudeBillingHeaderCCHPlaceholderDoc(doc, cchBilling)
 		if err != nil {

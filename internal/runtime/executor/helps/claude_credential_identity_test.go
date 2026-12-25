@@ -238,9 +238,9 @@ func TestEnsureClaudeCredentialDevicePoolRequiredMigratesHomeKVToOne(t *testing.
 // for one (non-parallel) test, for the upstream tests that pin the filter.
 func useUpstreamClaudeUserIDFilter(t *testing.T) {
 	t.Helper()
-	prev := fleetClaudeKeepUserIDExtras
-	fleetClaudeKeepUserIDExtras = false
-	t.Cleanup(func() { fleetClaudeKeepUserIDExtras = prev })
+	prev := FleetClientProfile.KeepUserIDExtras
+	FleetClientProfile.KeepUserIDExtras = false
+	t.Cleanup(func() { FleetClientProfile.KeepUserIDExtras = prev })
 }
 
 func TestApplyClaudeCredentialMetadataFiltersUnmeasuredIdentityKeys(t *testing.T) {

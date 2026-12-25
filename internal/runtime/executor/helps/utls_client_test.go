@@ -221,29 +221,27 @@ type claudeCodeTLSFingerprintFixture struct {
 // TestClaudeCodeTLSClientHelloSpecMatches351Capture pins the ClientHello of the
 // native Claude Code 2.1.351 build (Bun 1.5.0) sent to api.anthropic.com. The
 // X25519MLKEM768 key share puts the hello past BoringSSL's padding window, so
-// unlike the 2.1.220 capture it carries no padding extension.
-// Fleet seam (t_12db1506): signature_algorithms is the pinned 2.1.290's list,
-// without 2.1.351's ML-DSA-65/87/44, Ed25519 and ECDSA P-521, so the hello is
-// 10 bytes shorter than upstream's capture and its JA4 differs.
+// unlike the 2.1.220 capture it carries no padding extension, and BoringSSL now
+// prepends ML-DSA-65/87/44 (0x0905/0x0906/0x0904) to signature_algorithms.
 func TestClaudeCodeTLSClientHelloSpecMatches351Capture(t *testing.T) {
 	t.Parallel()
 
 	fixture := claudeCodeTLSFingerprintFixture{
-		ClientHelloLength: 1495,
+		ClientHelloLength: 1505,
 		JA3:               "771,4865-4866-4867-49195-49199-49196-49200-52393-52392-49161-49171-49162-49172-156-157-47-53,0-23-65281-10-11-35-16-5-13-18-51-45-43,4588-29-23-24,0",
 		JA3MD5:            "1523504b38f0fae0d881d4b6554aac1b",
-		JA4:               "t13d1713h1_5b57614c22b0_6a3d802a7139",
+		JA4:               "t13d1713h1_5b57614c22b0_cede769a2fb3",
 		ALPN:              []string{"http/1.1"},
 		HTTPVersion:       "HTTP/1.1",
 		CipherSuites:      []uint16{4865, 4866, 4867, 49195, 49199, 49196, 49200, 52393, 52392, 49161, 49171, 49162, 49172, 156, 157, 47, 53},
 		ExtensionTypes:    []uint16{0, 23, 65281, 10, 11, 35, 16, 5, 13, 18, 51, 45, 43},
 		ExtensionLengths: [][2]int{
 			{0, 22}, {23, 0}, {65281, 1}, {10, 10}, {11, 2}, {35, 0}, {16, 11},
-			{5, 5}, {13, 20}, {18, 0}, {51, 1258}, {45, 2}, {43, 5},
+			{5, 5}, {13, 30}, {18, 0}, {51, 1258}, {45, 2}, {43, 5},
 		},
 		SupportedGroups:     []uint16{4588, 29, 23, 24},
 		PointFormats:        []uint8{0},
-		SignatureAlgorithms: []uint16{1027, 2052, 1025, 1283, 2053, 1281, 2054, 1537, 513},
+		SignatureAlgorithms: []uint16{2309, 2310, 2308, 1027, 2052, 1025, 1283, 2053, 1281, 2054, 1537, 2055, 1539, 513},
 		SupportedVersions:   []uint16{772, 771},
 		KeyShareGroups:      []uint16{4588, 29},
 	}

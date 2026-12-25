@@ -20,9 +20,9 @@ import (
 // completion on for one (non-parallel) test, for the upstream tests that pin it.
 func enableFleetClaudeFirstPartyCompletion(t *testing.T) {
 	t.Helper()
-	prev := fleetClaudePassthroughFirstPartyCompletion
-	fleetClaudePassthroughFirstPartyCompletion = true
-	t.Cleanup(func() { fleetClaudePassthroughFirstPartyCompletion = prev })
+	prev := helps.FleetClientProfile.PassthroughFirstPartyCompletion
+	helps.FleetClientProfile.PassthroughFirstPartyCompletion = true
+	t.Cleanup(func() { helps.FleetClientProfile.PassthroughFirstPartyCompletion = prev })
 }
 
 type fleetFirstPartyCapture struct {
@@ -152,6 +152,8 @@ var fleetFirstPartyCases = []struct {
 	name, version, entrypoint string
 	stream                    bool
 }{
+	{"cli pinned stream", helps.FleetClientProfile.ClaudeCodeVersion, "cli", true},
+	{"sdk-ts pinned execute", helps.FleetClientProfile.ClaudeCodeVersion, "sdk-ts", false},
 	{"cli 2.1.290 stream", "2.1.290", "cli", true},
 	{"sdk-ts 2.1.290 execute", "2.1.290", "sdk-ts", false},
 	{"cli 2.1.321 execute", "2.1.321", "cli", false},
@@ -162,7 +164,7 @@ var fleetFirstPartyCases = []struct {
 // With the fleet switch off, none of upstream 704d76b3's synthesised fields leave
 // the unit unless the caller sent them (operator ruling, CLIProxyAPI#16).
 func TestFleetClaudePassthrough_NoSynthesisedFirstPartyFields(t *testing.T) {
-	if fleetClaudePassthroughFirstPartyCompletion {
+	if helps.FleetClientProfile.PassthroughFirstPartyCompletion {
 		t.Fatal("fleet default must be off")
 	}
 	const callerPromptID = "11111111-2222-4333-8444-555555555555"
