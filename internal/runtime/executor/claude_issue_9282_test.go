@@ -181,6 +181,7 @@ func TestClaudeIssue9282_DerivedPromptIDScopedToCredentialAndSession(t *testing.
 }
 
 func TestClaudeIssue9282_ConfirmedPassthroughFirstTurnPromptIDScopedToCredentialAndSession(t *testing.T) {
+	enableFleetClaudeFirstPartyCompletion(t) // fleet seam: upstream 704d76b3 behaviour
 	helps.ResetClaudeDiagnosticsForTest()
 	t.Cleanup(helps.ResetClaudeDiagnosticsForTest)
 
