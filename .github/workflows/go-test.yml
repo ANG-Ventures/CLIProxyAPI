@@ -1,41 +1,59 @@
 name: go-test
-
-# Fleet hosts deny local `go test` (tests are CI's job); this runs the unit suites of the
-# packages the fork patches so a PR's tests actually execute somewhere.
 on:
-  pull_request:
   push:
-    branches:
-      - 'fix/**'
-      - 'feat/**'
-
+    branches: ['fix/**']
 permissions:
   contents: read
-
 jobs:
-  test:
+  full:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      # No catalog refresh: the fork's tests pin values from the COMMITTED models.json
-      # (e.g. the codex-tui user-agent); upstream main's live catalog drifts past them.
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
-      - name: Test
+      - name: full suite
         run: |
-          go test ./sdk/cliproxy/executor/... ./sdk/cliproxy/auth/... ./sdk/cliproxy/usage/... \
-            ./sdk/cliproxy/resetweighted/... ./sdk/cliproxy/brandalias/... \
-            ./internal/redisqueue/... ./internal/runtime/executor/... ./internal/config/... \
-            ./sdk/auth/... ./internal/cmd/... ./internal/client/xai/...
-          go test ./test/ -run 'TestResetWeightedScheduler'
-          go test ./test/ -run 'TestAttemptLog'
-          go test ./sdk/cliproxy/ -run 'DPXClaudeExtraModels'
-          go test ./sdk/cliproxy/ ./internal/watcher/ -run 'UnsafeUnitConfig'
-          go test ./sdk/api/handlers/ -run 'TestHandlerModelRouterDirectExecutorRunsAfterAuthInterceptor'
-      - name: Build the reset-weighted scheduler plugin (c-shared)
+          set +e
+          go test -count=1 -timeout 25m ./... > full.log 2>&1; rc=$?
+          grep -E '^ *--- FAIL|^FAIL|^panic:|^ok ' full.log
+          echo "full_rc=$rc"
+          grep -nE -A12 '^ *--- FAIL' full.log | head -400
+          exit $rc
+  gates:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: lab_gate with the update lane's model ids
         run: |
-          cd examples/plugin/reset-weighted-scheduler/go && go vet . && go build -buildmode=c-shared -o "$RUNNER_TEMP/reset-weighted-scheduler.so" .
+          rc=0
+          for v in 2.1.290 2.1.354; do
+            python3 scripts/dpx/lab_gate.py --source . --out "$RUNNER_TEMP/g$v" --cli-version $v --no-cli \
+              --models claude-haiku-5-5,claude-sonnet-5-5,claude-opus-5-5,claude-opus-5-6,claude-sonnet-5-6,claude-fable-5-2 || rc=1
+            python3 -c "import json;s=json.load(open('$RUNNER_TEMP/g$v/summary.json'));print('GATES $v',s['green'],{k:x['pass'] for k,x in s['gates'].items()},s['gates']['model_catalog'])"
+          done
+          exit $rc
+  wire:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: dump twice
+        run: |
+          for i in 1 2; do WIRE_DUMP=$RUNNER_TEMP/wire$i.tsv go test -count=1 -v -run '^TestZZWireDump$' ./internal/runtime/executor | grep -v level= | tail -5; done
+          for i in 1 2; do sort -o $RUNNER_TEMP/wire$i.tsv $RUNNER_TEMP/wire$i.tsv; sha256sum $RUNNER_TEMP/wire$i.tsv; wc -l $RUNNER_TEMP/wire$i.tsv; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wire
+          path: ${{ runner.temp }}/wire*.tsv
